@@ -20,9 +20,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 FEATURES = {
-    PlayerFeature.PLAY,
+    PlayerFeature.PLAY_MEDIA,
     PlayerFeature.PAUSE,
-    PlayerFeature.STOP,
     PlayerFeature.VOLUME_SET,
     PlayerFeature.VOLUME_MUTE,
 }
