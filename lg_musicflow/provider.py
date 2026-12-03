@@ -20,11 +20,10 @@ class LGMusicFlowProvider(PlayerProvider):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.stream_manager: LGMusicFlowStreamManager | None = None
-        self.protocols: dict[str, LGMusicFlowProtocol] = {}
+        self._lg_protocols: dict[str, LGMusicFlowProtocol] = {}
 
-    async def loaded_in_mass(self) -> None:
+    async def handle_async_init(self) -> None:
         """Start the single provider-wide stream server."""
-        await super().loaded_in_mass()
         port = int(self.config.get_value(CONF_STREAM_PORT) or 8192)
         self.stream_manager = LGMusicFlowStreamManager(
             port=port,
@@ -40,19 +39,19 @@ class LGMusicFlowProvider(PlayerProvider):
         """
         hosts_value = str(self.config.get_value(CONF_HOSTS) or DEFAULT_HOSTS)
         for host in (item.strip() for item in hosts_value.split(",")):
-            if not host or host in self.protocols:
+            if not host or host in self._lg_protocols:
                 continue
             protocol = LGMusicFlowProtocol(self, host)
             await protocol.refresh()
-            self.protocols[host] = protocol
+            self._lg_protocols[host] = protocol
             await self.mass.players.register(protocol)
 
     async def unload(self, is_removed: bool = False) -> None:
         """Unload protocols and shared server."""
-        for protocol in tuple(self.protocols.values()):
+        for protocol in tuple(self._lg_protocols.values()):
             await protocol.close()
             await self.mass.players.unregister(protocol.protocol_id)
-        self.protocols.clear()
+        self._lg_protocols.clear()
         if self.stream_manager is not None:
             await self.stream_manager.async_stop()
             self.stream_manager = None
