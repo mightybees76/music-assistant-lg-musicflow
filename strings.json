@@ -1,0 +1,13 @@
+{
+  "name": "LG Music Flow",
+  "description": "Native local playback and control for legacy LG Music Flow speakers.",
+  "setup_flow": {
+    "user": {
+      "title": "Connect LG Music Flow speakers",
+      "description": "Enter the local IP addresses of the speakers and the H5 compatibility stream port."
+    }
+  },
+  "errors": {
+    "base": "The provider could not be started with these settings."
+  }
+}
