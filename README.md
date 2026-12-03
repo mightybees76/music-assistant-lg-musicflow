@@ -1,0 +1,98 @@
+# LG Music Flow for Music Assistant
+
+Community player provider that makes legacy **LG Music Flow** speakers (developed against
+two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
+encrypted protocol instead of through Home Assistant or DLNA.
+
+> **Status: alpha (v0.3.2).** Targets the Music Assistant DEV server
+> (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
+
+## Acknowledgements
+
+This provider builds directly on
+[LG MusicFlow (Legacy) for Home Assistant](https://github.com/sidprax/ha-lg-musicflow),
+created and maintained by [sidprax](https://github.com/sidprax). The encrypted controller
+protocol, speaker commands and state parsing, the `LOCAL_PLAY_URL` playback sequence, the
+H5-compatible HTTP range server and the Flow Mode `/single/` + `/flow/` workaround are
+adapted from that project (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## How it works
+
+```text
+Music Assistant queue
+                 |
+   LG Music Flow provider (one native protocol per speaker)
+                 |
+   one provider-wide H5 compatibility HTTP server (default port 8193)
+                 |
+   LG native control protocol (TCP 9741)  ->  LG Music Flow speaker
+```
+
+- Each speaker gets one native protocol, identified by its Wi-Fi MAC address, so the
+  player survives IP changes and Music Assistant can link it with the speaker's DLNA
+  renderer.
+- The H5 cannot play Music Assistant's stream URLs directly. The provider hands it a URL on
+  its own compatibility server, which answers the H5's HEAD and byte-range probes the way
+  it expects.
+- Queues play in Flow Mode: one continuous MP3 stream. The H5's short startup probes are
+  served from Music Assistant's `/single/` URL for the first track, while the long playback
+  request keeps the continuous `/flow/` URL, so tracks follow each other without a new
+  `LOCAL_PLAY_URL`.
+- Only MP3 is offered to Music Assistant.
+
+## Setup
+
+1. Give each speaker a fixed IPv4 address in your router.
+2. Add the provider in Music Assistant and enter the speaker addresses, comma-separated
+   (for example `192.168.1.20,192.168.1.21`), and the compatibility stream port (default
+   `8193`; it must be free on the Music Assistant host).
+3. Each reachable speaker appears as a player. A speaker that is off is registered once it
+   answers (retried with back-off, up to every five minutes).
+
+To change the addresses later, run the provider's setup again (reconfigure).
+
+## Supported
+
+- Queue playback in Flow Mode, with track progress and transitions tracked by Music
+  Assistant from the speaker's position report.
+- Play, pause, stop, volume (0-100) and mute.
+- Finite media such as announcements and TTS files (downloaded and cached, up to 256 MiB).
+
+## Known limitations
+
+- **Spotify Connect and radio are not supported yet.** Music Assistant delivers live
+  sources as live streams with no finite `/single/` counterpart for the H5's startup
+  probes, and every new request for a Spotify Connect stream claims the session again.
+  Playing one fails at once with "not supported yet". Support is planned for a later
+  version: one upstream connection whose first bytes answer the probes, handed on to the
+  playback request. Spotify as a Music Assistant music provider (tracks in a queue) plays
+  through the normal Flow Mode path.
+
+- **No synchronized grouping.** Two speakers in a Music Assistant group each receive their
+  own stream and will drift apart. Native LG master/slave grouping (`spktype` 1/2) is
+  future work: playback would go to the group master only, with slave relationships
+  published to Music Assistant.
+- **IPv4 addresses only**, no hostnames or IPv6: the stream server authorizes each speaker
+  by its IPv4 address.
+- **No resume at an offset in a continuous stream.** A speaker reconnecting to a Flow or
+  live stream far into it cannot be served from that position; it receives `416 Range Not
+  Satisfiable` and playback must be restarted from Music Assistant. Range requests starting
+  more than 1 MiB into a continuous stream are refused the same way, apart from the exact
+  128-byte ID3v1 tail probe.
+- Seeking within a track is not supported.
+- Removing an address from the setup does not remove its player; remove it in Music
+  Assistant's player settings.
+
+## Assumptions to confirm on hardware
+
+- `PLAY_INFO.position` is in seconds (as the working Home Assistant integration treats it).
+- The native volume scale is 0-100 (`NATIVE_VOLUME_MAX` in `constants.py` if not).
+- `PRODUCT_INFO` is sent unchanged from the working integration, including its fixed
+  `day`/`hour`/`min` fields. It is sent only while reading a speaker's identity, never from
+  the regular poll.
+
+## Development
+
+See [docs/testing.md](docs/testing.md). Licensed under the Apache License 2.0 (`LICENSE`);
+adapted upstream code remains under its MIT licence (`LICENSES/`). Maintained by
+`mightybees76`.

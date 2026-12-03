@@ -1,0 +1,26 @@
+{
+  "config_entries": {
+    "hosts": {
+      "label": "Speaker IP addresses",
+      "description": "Comma-separated IPv4 addresses of the LG Music Flow speakers, for example 192.168.1.20,192.168.1.21. Give each speaker a fixed address in your router."
+    },
+    "stream_port": {
+      "label": "Compatibility stream port",
+      "description": "TCP port of the HTTP server the speakers fetch audio from. It must be free on the Music Assistant host."
+    }
+  },
+  "manifest": {
+    "description": "Native local playback and control for legacy LG Music Flow speakers."
+  },
+  "setup_flow": {
+    "user": {
+      "title": "Connect LG Music Flow speakers",
+      "description": "Enter the IPv4 addresses of the speakers and the port of the H5 compatibility stream server."
+    }
+  },
+  "errors": {
+    "invalid_ipv4": "'{0}' is not an IPv4 address. Enter IPv4 addresses only (hostnames and IPv6 addresses are not supported).",
+    "hosts_required": "Enter at least one speaker IPv4 address.",
+    "invalid_port": "Enter a port between {0} and {1}."
+  }
+}

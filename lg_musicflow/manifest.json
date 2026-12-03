@@ -1,0 +1,15 @@
+{
+  "type": "player",
+  "domain": "lg_musicflow",
+  "stage": "alpha",
+  "name": "LG Music Flow",
+  "description": "Native local playback and control for legacy LG Music Flow speakers.",
+  "codeowners": ["@mightybees76"],
+  "requirements": ["cryptography>=41"],
+  "documentation": "https://github.com/mightybees76/music-assistant-lg-musicflow",
+  "support_url": "https://github.com/mightybees76/music-assistant-lg-musicflow/issues",
+  "credits": [
+    "Protocol, playback and H5 streaming work adapted from sidprax/ha-lg-musicflow (MIT)"
+  ],
+  "multi_instance": false
+}

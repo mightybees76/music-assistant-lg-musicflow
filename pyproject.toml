@@ -1,0 +1,27 @@
+[project]
+name = "music-assistant-lg-musicflow"
+version = "0.3.2"
+description = "LG Music Flow community player provider for Music Assistant"
+license = "Apache-2.0"
+license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]
+# The provider runs inside Music Assistant (2.11.0.dev nightly, Python 3.14), which
+# supplies music_assistant, music_assistant_models and aiohttp.
+requires-python = ">=3.14"
+dependencies = ["cryptography>=41"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.8"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["music_assistant", "lg_musicflow"]

@@ -1,0 +1,70 @@
+# Testing
+
+## Automated tests
+
+The tests run in two modes:
+
+- **Inside the Music Assistant DEV environment** (Python 3.14): against the real
+  `music_assistant` packages, including a test that boots a real server and loads this
+  provider (`tests/test_ma_load.py`).
+- **Anywhere else** (Python 3.12+): `tests/conftest.py` installs small stand-ins for the
+  Music Assistant classes (`tests/ma_stubs.py`, mirroring 2.11.0.dev2026120303) so the
+  provider's own logic is still tested. The real-server tests are skipped.
+
+### Running them in the DEV app container
+
+From the Advanced SSH & Web Terminal (protection mode off), with the repository checked out
+under `/config/music-assistant-lg-musicflow`:
+
+```bash
+C=$(docker ps --format '{{.Names}}' | grep -i music | grep -i dev)
+docker exec "$C" rm -rf /tmp/lgmf
+docker cp /config/music-assistant-lg-musicflow "$C":/tmp/lgmf
+docker exec "$C" sh -c 'cd /tmp/lgmf \
+  && /app/venv/bin/python -m pip install -q pytest pytest-asyncio ruff \
+  && /app/venv/bin/python -m pytest -q \
+  && /app/venv/bin/python -m ruff check . \
+  && /app/venv/bin/python -m ruff format --check . \
+  && /app/venv/bin/python -m compileall -q lg_musicflow'
+```
+
+If the venv has no `pip`, use `uv pip install --python /app/venv/bin/python ...` instead.
+`ruff format --check` lists files whose layout differs from ruff's formatter; run
+`ruff format .` to apply it and run the tests again. Packages installed this way disappear
+when the DEV app restarts.
+
+## Hardware acceptance (DEV server)
+
+Keep production Music Assistant separate. Set the DEV app's log level to `debug`, and the
+provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO` traces.
+
+1. **Load.** Push the repository to GitHub and restart the DEV app (it fetches the provider
+   on every restart). Expect no traceback, and in the log
+   `LG Music Flow stream server listening on port 8193`.
+2. **Setup.** Add the provider with `192.168.1.20,192.168.1.21` and port `8193`. A hostname
+   or IPv6 address must be refused with a clear message.
+3. **Registration.** Expect `Registering LG Music Flow <name> (NP8540, <ip>, <mac>)` for
+   each speaker and one player each in Music Assistant, with no `requires_flow_mode`
+   deprecation warning. Where linking works, the native protocol joins the existing DLNA
+   player of the same H5 rather than creating a duplicate. Switch one speaker off and
+   restart: the other must still register, the offline one must not appear as an IP-named
+   player, and it must register by itself after it is switched on.
+4. **Controls.** Volume up/down and mute from Music Assistant; confirm on the speaker and
+   that the slider follows changes made in the LG app within about 5 seconds.
+5. **Single track.** Play one track on Kitchen. Expect `Playing flow object ... on Kitchen`,
+   then (debug) H5 requests on port 8193 progressing from `HEAD` through the short ranges
+   to the long `bytes=45-` request, and audio.
+6. **Buffering.** While the speaker buffers (`PLAY_INFO` `playing: 4`), Music Assistant must
+   show playing, not stop or skip.
+7. **Three tracks.** Play a queue and let track 1 → 2 → 3 play out naturally. Music
+   Assistant's title and progress must follow, and the log must show no new
+   `Playing ... object` (no second `LOCAL_PLAY_URL`) at the boundaries. Do not record
+   multi-track success until this passes.
+8. **Units check.** In the debug `PLAY_INFO` lines, confirm `position` counts seconds and
+   that `vol` matches the speaker's volume scale (0-100 expected).
+9. **Spotify Connect (not supported yet).** Starting Spotify Connect on Kitchen must fail
+   at once with "Live sources such as Spotify Connect and radio are not supported yet",
+   without hanging or a 180-second download. Spotify tracks queued from Music Assistant's
+   Spotify music provider play through Flow Mode like any other queue.
+10. **Format failure.** Not reachable from the UI with MP3 forced. A non-MP3 Flow stream
+    would fail at once with `Unplayable media`, never with a 180-second download.

@@ -1,0 +1,174 @@
+"""Provider: settings, per-speaker isolation, deferred identity and unload."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from fakes import RecordingClient, encrypt, make_provider
+
+from lg_musicflow import provider as provider_module
+from lg_musicflow.exceptions import LGMusicFlowError
+
+KITCHEN = "192.168.1.20"
+LOUNGE = "192.168.1.21"
+INFO = {
+    KITCHEN: {
+        "modelname": "NP8540",
+        "petname": "Kitchen",
+        "info": {"wirelessmac": "aa:bb:cc:00:00:01"},
+    },
+    LOUNGE: {
+        "modelname": "NP8540",
+        "petname": "Lounge",
+        "info": {"wirelessmac": "aa:bb:cc:00:00:02"},
+    },
+}
+
+
+class FakeClient(RecordingClient):
+    offline: set[str] = set()
+    info = INFO
+
+    def __init__(self, host: str, *args: Any, **kwargs: Any) -> None:
+        super().__init__(host)
+
+    async def async_get_product_info(self) -> dict[str, Any]:
+        if self.host in self.offline:
+            raise LGMusicFlowError(f"Connection to {self.host}:9741 failed")
+        return self.info[self.host]
+
+
+@pytest.fixture
+def fake_client(monkeypatch: pytest.MonkeyPatch) -> type[FakeClient]:
+    FakeClient.offline = set()
+    FakeClient.info = dict(INFO)
+    monkeypatch.setattr(provider_module, "LGMusicFlowClient", FakeClient)
+    return FakeClient
+
+
+def setup_data(hosts: str = f"{KITCHEN},{LOUNGE}") -> dict[str, Any]:
+    # string setup values are stored encrypted by Music Assistant
+    return {"hosts": encrypt(hosts), "stream_port": 8193}
+
+
+def test_settings_are_read_decrypted() -> None:
+    provider = make_provider(setup_data())
+    hosts, port = provider._read_settings()
+    assert hosts == [KITCHEN, LOUNGE]
+    assert port == 8193
+
+
+def test_invalid_hosts_are_not_used() -> None:
+    provider = make_provider(setup_data(f"{KITCHEN},speaker.local,{LOUNGE}"))
+    hosts, _ = provider._read_settings()
+    assert hosts == [KITCHEN]
+
+
+def test_no_default_speakers() -> None:
+    provider = make_provider({})
+    hosts, port = provider._read_settings()
+    assert hosts == []
+    assert port == 8193
+
+
+async def test_discovery_registers_both_speakers(fake_client: type[FakeClient]) -> None:
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    assert sorted(provider.mass.players.registered) == [
+        "lg_musicflow_aabbcc000001",
+        "lg_musicflow_aabbcc000002",
+    ]
+    assert provider._pending == {}
+    await provider.unload()
+
+
+async def test_offline_speaker_does_not_block_the_other(fake_client: type[FakeClient]) -> None:
+    fake_client.offline = {LOUNGE}
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    assert list(provider.mass.players.registered) == ["lg_musicflow_aabbcc000001"]
+    # no IP-derived protocol was registered for the offline speaker
+    assert LOUNGE in provider._pending
+    assert provider._retry_task is not None
+    await provider.unload()
+
+
+async def test_deferred_speaker_is_registered_once_reachable(
+    fake_client: type[FakeClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_module, "IDENTITY_RETRY_INITIAL", 0.0)
+    fake_client.offline = {LOUNGE}
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    fake_client.offline = set()
+    provider._pending[LOUNGE] = (0.0, 0.0)
+    await asyncio.wait_for(provider._retry_task, 5)
+    assert "lg_musicflow_aabbcc000002" in provider.mass.players.registered
+    assert provider._pending == {}
+    await provider.unload()
+
+
+async def test_speaker_without_mac_is_deferred(fake_client: type[FakeClient]) -> None:
+    fake_client.info = {**INFO, LOUNGE: {"modelname": "NP8540", "info": {}}}
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    assert list(provider.mass.players.registered) == ["lg_musicflow_aabbcc000001"]
+    assert LOUNGE in provider._pending
+    await provider.unload()
+
+
+async def test_unexpected_error_is_isolated(
+    fake_client: type[FakeClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    original = provider.mass.players.register
+
+    async def register(protocol: Any) -> None:
+        if protocol.host == KITCHEN:
+            raise RuntimeError("boom")
+        await original(protocol)
+
+    monkeypatch.setattr(provider.mass.players, "register", register)
+    await provider.discover_players()
+    assert list(provider.mass.players.registered) == ["lg_musicflow_aabbcc000002"]
+    await provider.unload()
+
+
+async def test_detached_protocol_is_registered_again(fake_client: type[FakeClient]) -> None:
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN]
+    await provider.discover_players()
+    protocol = provider.mass.players.registered.pop("lg_musicflow_aabbcc000001")
+    await provider.discover_players()
+    # the same object comes back, with no second PRODUCT_INFO identity read
+    assert provider.mass.players.registered["lg_musicflow_aabbcc000001"] is protocol
+    await provider.unload()
+
+
+async def test_same_mac_on_two_addresses(fake_client: type[FakeClient]) -> None:
+    fake_client.info = {**INFO, LOUNGE: INFO[KITCHEN]}
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN]
+    await provider.discover_players()
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    assert len(provider.mass.players.registered) == 1
+    assert provider._protocols_by_host.keys() == {KITCHEN}
+    await provider.unload()
+
+
+async def test_unload_closes_everything(fake_client: type[FakeClient]) -> None:
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    protocols = list(provider._protocols_by_host.values())
+    await provider.unload()
+    assert all(protocol.client.closed for protocol in protocols)
+    assert provider.mass.players.registered == {}
