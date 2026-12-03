@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any
 
 from music_assistant.models.player_provider import PlayerProvider
-from music_assistant_models.config_entries import ConfigEntry, ConfigValueType
 
 from .player import LGMusicFlowProtocol
 from .stream import LGMusicFlowStreamManager
@@ -19,8 +18,9 @@ class LGMusicFlowProvider(PlayerProvider):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.stream_manager: LGMusicFlowStreamManager | None = None
+        # Do not shadow PlayerProvider.protocols, which is read-only.
         self._lg_protocols: dict[str, LGMusicFlowProtocol] = {}
+        self.stream_manager: LGMusicFlowStreamManager | None = None
 
     async def handle_async_init(self) -> None:
         """Start the single provider-wide stream server."""
@@ -32,11 +32,7 @@ class LGMusicFlowProvider(PlayerProvider):
         await self.stream_manager.async_start()
 
     async def discover_players(self) -> None:
-        """Register manually configured speakers.
-
-        MA invokes this after load and when discovery should be retried. UDP
-        discovery will replace manual host configuration in a later version.
-        """
+        """Register manually configured speakers."""
         hosts_value = str(self.config.get_value(CONF_HOSTS) or DEFAULT_HOSTS)
         for host in (item.strip() for item in hosts_value.split(",")):
             if not host or host in self._lg_protocols:
@@ -47,7 +43,7 @@ class LGMusicFlowProvider(PlayerProvider):
             await self.mass.players.register(protocol)
 
     async def unload(self, is_removed: bool = False) -> None:
-        """Unload protocols and shared server."""
+        """Unload protocols and the shared stream server."""
         for protocol in tuple(self._lg_protocols.values()):
             await protocol.close()
             await self.mass.players.unregister(protocol.protocol_id)
@@ -56,28 +52,3 @@ class LGMusicFlowProvider(PlayerProvider):
             await self.stream_manager.async_stop()
             self.stream_manager = None
         await super().unload(is_removed)
-
-    async def get_config_entries(
-        self,
-        action: str | None = None,
-        values: dict[str, ConfigValueType] | None = None,
-    ) -> tuple[ConfigEntry, ...]:
-        """Return provider configuration."""
-        return (
-            ConfigEntry(
-                key=CONF_HOSTS,
-                type=ConfigValueType.STRING,
-                label="Speaker IP addresses",
-                description="Comma-separated addresses, e.g. 192.168.1.76,192.168.1.75",
-                required=True,
-                default_value=DEFAULT_HOSTS,
-            ),
-            ConfigEntry(
-                key=CONF_STREAM_PORT,
-                type=ConfigValueType.INTEGER,
-                label="Compatibility stream port",
-                description="One provider-wide H5 HTTP compatibility server.",
-                required=True,
-                default_value=8192,
-            ),
-        )
