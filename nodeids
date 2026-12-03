@@ -1,0 +1,16 @@
+[
+  "tests/test_audited_contract.py::test_all_python_parses",
+  "tests/test_audited_contract.py::test_flow_adapter_preserves_multitrack_fix",
+  "tests/test_audited_contract.py::test_manifest_and_public_identity",
+  "tests/test_audited_contract.py::test_protocol_contract_shape",
+  "tests/test_audited_contract.py::test_provider_contract_shape",
+  "tests/test_audited_contract.py::test_setup_flow_and_no_legacy_setup_form",
+  "tests/test_files.py::test_manifest",
+  "tests/test_files.py::test_required_files",
+  "tests/test_runtime_contract.py::test_config_entries_use_enum_not_typing_union",
+  "tests/test_runtime_contract.py::test_protocol_constructs_with_current_feature_names",
+  "tests/test_runtime_contract.py::test_provider_does_not_shadow_read_only_protocols_property",
+  "tests/test_runtime_v030.py::test_protocol_stable_mac_and_identifiers",
+  "tests/test_runtime_v030.py::test_provider_constructs_without_shadowing_protocols",
+  "tests/test_runtime_v030.py::test_setup_flow_entries_and_finish"
+]

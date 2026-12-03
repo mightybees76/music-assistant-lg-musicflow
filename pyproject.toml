@@ -1,6 +1,6 @@
 [project]
 name = "music-assistant-lg-musicflow"
-version = "0.2.0"
+version = "0.3.0"
 description = "LG Music Flow community player provider for Music Assistant"
 requires-python = ">=3.14"
 dependencies = [
