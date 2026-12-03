@@ -1,0 +1,20 @@
+[project]
+name = "music-assistant-lg-musicflow"
+version = "0.3.0"
+description = "LG Music Flow community player provider for Music Assistant"
+requires-python = ">=3.14"
+dependencies = [
+  "cryptography>=41",
+  # Development pin only. Move this to the current MA release tag when the
+  # PlayerProtocol API ships in a stable release.
+  "music-assistant @ git+https://github.com/music-assistant/server.git@8c0cf1a",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.25"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
