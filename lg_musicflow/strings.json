@@ -1,8 +1,0 @@
-{
-  "name": "LG Music Flow",
-  "description": "Native local playback and control for legacy LG Music Flow speakers.",
-  "config": {
-    "hosts": "Speaker IP addresses",
-    "stream_port": "Compatibility stream port"
-  }
-}

@@ -1,9 +1,0 @@
-{
-  "type": "player",
-  "domain": "lg_musicflow",
-  "name": "LG Music Flow",
-  "description": "Native local playback and control for legacy LG Music Flow speakers.",
-  "codeowners": ["@mightybees76"],
-  "requirements": ["cryptography>=41"],
-  "multi_instance": false
-}
