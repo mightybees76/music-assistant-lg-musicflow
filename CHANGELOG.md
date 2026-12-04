@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- Spotify Connect (Music Assistant's Spotify Connect plugin) and radio. These arrive as live
+  streams (`/source/` and `/single/` without a duration). Every GET of a `/source/` URL
+  claims the live session again and a newer request takes it over, so the speaker's six
+  startup probes must not reach Music Assistant one by one: the provider opens one upstream
+  connection, caches its first 256 KiB to answer them and hands the connection to the long
+  playback request. A reconnect opens a fresh connection. Tested against the exact probe
+  sequence the H5 sent on hardware; not yet confirmed on hardware.
+
+### Changed
+
+- Universal Group (`/ugp/`) streams stay refused, now with their own message.
+
+## 0.3.5
+
+### Added
+
+- Setup option **Pause polling when idle (soundbars)**, off by default. LG soundbars treat
+  any incoming connection as activity and stay awake (found by the upstream Home Assistant
+  integration). With the option on, polling stops and the connection is closed once a
+  speaker is idle, and resumes with the next command from Music Assistant; a stop sent to
+  an idle speaker does not wake it. Music Flow speakers (H3/H4/H5/H7) do not need it.
+
+### Fixed
+
+- Music Assistant Universal Group streams (`/ugp/`) are continuous like Spotify Connect;
+  they were treated as a finite download and failed after 180 seconds. They are now
+  refused at once as "not supported yet", together with the other live sources.
+
+### Changed
+
+- Tests and documentation use neutral placeholder names (Speaker A, Speaker B).
+
 ## 0.3.4
 
 Hardware testing on two H5 units confirmed Flow Mode end to end: one `LOCAL_PLAY_URL` for a

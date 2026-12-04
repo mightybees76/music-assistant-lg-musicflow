@@ -10,6 +10,7 @@ import pytest
 
 from lg_musicflow.stream import (
     FLOW_STREAM_BYTES,
+    LIVE_PROBE_CACHE_BYTES,
     LGMusicFlowStreamManager,
     StreamKind,
     UnsupportedStreamFormatError,
@@ -275,13 +276,97 @@ async def test_finite_download_ranges_and_cleanup() -> None:
         await manager.async_stop()
 
 
-@pytest.mark.parametrize("url", [SOURCE_URL, f"{MA}/single/sess/queue/pos/3/player.mp3"])
-async def test_live_streams_fail_before_contacting_upstream(url: str) -> None:
+# The H5's startup sequence for a continuous stream, as logged on hardware (v0.3.4).
+H5_PROBES = [
+    ("GET", "bytes=44-555"),
+    ("HEAD", None),
+    ("GET", "bytes=0-31743"),
+    ("GET", f"bytes={FLOW_STREAM_BYTES - 128}-{FLOW_STREAM_BYTES - 1}"),
+    ("GET", "bytes=0-511"),
+    ("GET", "bytes=44-555"),
+    ("GET", "bytes=0-131583"),
+    ("HEAD", None),
+]
+
+
+async def test_live_source_answers_the_h5_startup_from_one_connection() -> None:
+    data = pattern(LIVE_PROBE_CACHE_BYTES + 400_000, 9)
+    session = FakeSession({SOURCE_URL: data})
+    manager = await start(session)
+    try:
+        prepared = await manager.async_prepare(SOURCE_URL, allowed_host=HOST)
+        assert prepared.kind is StreamKind.LIVE
+        target = path_of(prepared.url)
+        for method, header in H5_PROBES:
+            headers = {"Range": header} if header else None
+            status, _, body = await request(manager.port, target, method=method, headers=headers)
+            assert status == (200 if method == "HEAD" else 206)
+            if header == f"bytes={FLOW_STREAM_BYTES - 128}-{FLOW_STREAM_BYTES - 1}":
+                assert body == bytes(128)
+            elif header:
+                first, last = (int(part) for part in header[6:].split("-"))
+                assert body == data[first : last + 1]
+        status, _, body = await request(
+            manager.port, target, headers={"Range": "bytes=44-"}, read_body=500_000
+        )
+        assert status == 206
+        # cached probe bytes and the continuation of the same connection line up
+        assert body == data[44:500_044]
+        # every GET of a /source/ URL claims the live session: only one may reach MA
+        assert session.requests == [SOURCE_URL]
+    finally:
+        await manager.async_stop()
+
+
+async def test_radio_is_served_as_a_live_stream() -> None:
+    radio = f"{MA}/single/sess/queue/pos/3/player.mp3"
+    data = pattern(LIVE_PROBE_CACHE_BYTES + 50_000, 2)
+    session = FakeSession({radio: data})
+    manager = await start(session)
+    try:
+        prepared = await manager.async_prepare(radio, allowed_host=HOST, duration=0)
+        assert prepared.kind is StreamKind.LIVE
+        _, _, body = await request(manager.port, path_of(prepared.url), read_body=1000)
+        assert body == data[:1000]
+    finally:
+        await manager.async_stop()
+
+
+async def test_live_reconnect_opens_a_fresh_connection() -> None:
+    data = pattern(LIVE_PROBE_CACHE_BYTES + 100_000, 4)
+    session = FakeSession({SOURCE_URL: data})
+    manager = await start(session)
+    try:
+        prepared = await manager.async_prepare(SOURCE_URL, allowed_host=HOST)
+        target = path_of(prepared.url)
+        await request(manager.port, target, read_body=1000)
+        status, _, body = await request(manager.port, target, read_body=1000)
+        assert status == 200
+        assert body == data[:1000]
+        assert len(session.requests) == 2
+    finally:
+        await manager.async_stop()
+
+
+async def test_releasing_a_live_object_closes_its_upstream() -> None:
+    session = FakeSession({SOURCE_URL: pattern(LIVE_PROBE_CACHE_BYTES)})
+    manager = await start(session)
+    try:
+        prepared = await manager.async_prepare(SOURCE_URL, allowed_host=HOST)
+        await request(manager.port, path_of(prepared.url), headers={"Range": "bytes=0-511"})
+        assert not session.responses[0].closed
+        await manager.async_release(prepared.object_id)
+        assert session.responses[0].closed
+    finally:
+        await manager.async_stop()
+
+
+async def test_universal_group_streams_fail_before_contacting_upstream() -> None:
     session = FakeSession({})
     manager = await start(session)
     try:
-        with pytest.raises(UnsupportedStreamFormatError, match="not supported yet"):
-            await manager.async_prepare(url, allowed_host=HOST, duration=0)
+        with pytest.raises(UnsupportedStreamFormatError, match="Universal Group"):
+            await manager.async_prepare(f"{MA}/ugp/ugp_group1.mp3", allowed_host=HOST)
         assert session.requests == []
     finally:
         await manager.async_stop()

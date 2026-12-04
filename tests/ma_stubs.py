@@ -57,6 +57,7 @@ class ProtocolRole(StrEnum):
 
 
 class ConfigEntryType(StrEnum):
+    BOOLEAN = "boolean"
     STRING = "string"
     INTEGER = "integer"
 

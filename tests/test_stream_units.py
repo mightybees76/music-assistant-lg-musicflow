@@ -39,6 +39,9 @@ def test_finite_stream_url() -> None:
         (FLOW, 0, StreamKind.FLOW),
         (FLOW, 200, StreamKind.FLOW),
         (f"{BASE}/single/sess/queue/item/player.mp3", 200, StreamKind.ESTIMATED),
+        (f"{BASE}/source/sess/spotify/player.mp3", 0, StreamKind.LIVE),  # Spotify Connect
+        (f"{BASE}/source/sess/spotify/player.mp3", 200, StreamKind.LIVE),
+        (f"{BASE}/single/sess/queue/pos/3/player.mp3", 0, StreamKind.LIVE),  # radio
         (f"{BASE}/announcement/player.mp3", 0, StreamKind.FILE),
         ("https://example.com/tts/message.mp3", 0, StreamKind.FILE),
     ],
@@ -59,17 +62,14 @@ def test_non_mp3_flow_streams_fail_fast(url: str) -> None:
         classify_stream_url(url)
 
 
-@pytest.mark.parametrize(
-    ("url", "duration"),
-    [
-        (f"{BASE}/source/sess/spotify/player.mp3", 0),  # Spotify Connect and other sources
-        (f"{BASE}/source/sess/spotify/player.mp3", 200),
-        (f"{BASE}/single/sess/queue/pos/3/player.mp3", 0),  # radio: no duration
-    ],
-)
-def test_live_streams_are_not_supported_yet(url: str, duration: int) -> None:
-    with pytest.raises(UnsupportedStreamFormatError, match="not supported yet"):
-        classify_stream_url(url, duration)
+def test_universal_group_streams_are_not_supported_yet() -> None:
+    with pytest.raises(UnsupportedStreamFormatError, match="Universal Group"):
+        classify_stream_url(f"{BASE}/ugp/ugp_group1.mp3")
+
+
+def test_non_mp3_live_streams_fail_fast() -> None:
+    with pytest.raises(UnsupportedStreamFormatError, match="not MP3"):
+        classify_stream_url(f"{BASE}/source/sess/spotify/player.flac")
 
 
 def test_non_http_rejected() -> None:
@@ -136,8 +136,9 @@ def _entry(kind: StreamKind, size: int) -> PreparedStream:
         ("bytes=2147483000-2147483100", False),
     ],
 )
-def test_synthetic_ranges(header: str | None, allowed: bool) -> None:
-    entry = _entry(StreamKind.FLOW, FLOW_STREAM_BYTES)
+@pytest.mark.parametrize("kind", [StreamKind.FLOW, StreamKind.LIVE])
+def test_synthetic_ranges(kind: StreamKind, header: str | None, allowed: bool) -> None:
+    entry = _entry(kind, FLOW_STREAM_BYTES)
     parsed = parse_range(header, entry.size)
     assert parsed is not None
     assert range_allowed(entry, *parsed) is allowed

@@ -32,7 +32,7 @@ from music_assistant.constants import PlaybackMethod, PlaybackQuality
 
 IDENTITY = parse_identity(
     "192.168.1.20",
-    {"modelname": "NP8540", "petname": "Kitchen", "info": {"wirelessmac": "aa:bb:cc:00:00:01"}},
+    {"modelname": "NP8540", "petname": "Speaker A", "info": {"wirelessmac": "aa:bb:cc:00:00:01"}},
 )
 assert IDENTITY is not None
 
@@ -89,7 +89,7 @@ def test_device_info_identifiers() -> None:
 def test_protocol_identity_and_capabilities() -> None:
     protocol, _ = make_protocol()
     assert protocol.protocol_id == "lg_musicflow_aabbcc000001"
-    assert protocol.name == "Kitchen"
+    assert protocol.name == "Speaker A"
     assert protocol.playback_methods == {PlaybackMethod.CONTINUOUS}
     assert protocol.playback_quality_codecs == {PlaybackQuality.COMPRESSED: ContentType.MP3}
     assert protocol.live_source_codecs == {PlaybackQuality.COMPRESSED: ContentType.MP3}
@@ -108,9 +108,9 @@ def test_label_uses_the_player_name_once_attached() -> None:
     from fakes import FakePlayer
 
     protocol, _ = make_protocol()
-    assert protocol.label == "Kitchen"  # the speaker's own name
+    assert protocol.label == "Speaker A"  # the speaker's own name
     protocol.set_player(FakePlayer(protocol))
-    assert protocol.label == "Kitchen Speaker"  # the Music Assistant player name
+    assert protocol.label == "Speaker A in MA"  # the Music Assistant player name
 
 
 def test_no_deprecated_requires_flow_mode() -> None:
@@ -242,10 +242,18 @@ async def test_non_mp3_flow_is_unplayable() -> None:
         await protocol.play_media(media())
 
 
-async def test_spotify_connect_is_unplayable_for_now() -> None:
+async def test_spotify_connect_plays_as_a_live_stream() -> None:
     protocol, provider = make_protocol()
     provider.mass.streams.url = "http://192.168.1.10:8097/source/s/spotify/p.mp3"
-    with pytest.raises(UnplayableMediaError, match="not supported yet"):
+    await protocol.play_media(media())
+    assert provider.stream_manager.prepared == ["1"]
+    assert protocol.playback_state == PlaybackState.PLAYING
+
+
+async def test_universal_group_is_unplayable_for_now() -> None:
+    protocol, provider = make_protocol()
+    provider.mass.streams.url = "http://192.168.1.10:8097/ugp/ugp_group1.mp3"
+    with pytest.raises(UnplayableMediaError, match="Universal Group"):
         await protocol.play_media(media())
     assert provider.stream_manager.prepared == []
 
@@ -329,3 +337,71 @@ async def test_refresh_holds_the_transaction_lock() -> None:
     await protocol.play_media(media())  # waits for the running poll
     await protocol.close()
     _assert_not_interleaved(client.events)
+
+
+def _idle_option(provider: Any, enabled: bool) -> None:
+    provider.pause_polling_when_idle = enabled
+
+
+async def test_idle_polling_continues_by_default() -> None:
+    client = RecordingClient()
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, False)
+    await protocol.refresh()
+    assert protocol.needs_poll
+    assert not client.closed
+
+
+async def test_idle_option_pauses_polling_and_closes_the_connection() -> None:
+    client = RecordingClient()
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, True)
+    await protocol.refresh()  # speaker idle (playing 3)
+    assert protocol.idle_suspended
+    assert not protocol.needs_poll
+    assert client.closed
+
+
+async def test_idle_option_keeps_polling_while_playing() -> None:
+    client = RecordingClient()
+    client.state["play"] = {"playing": 0, "position": 12}
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, True)
+    await protocol.refresh()
+    assert protocol.needs_poll
+
+
+async def test_commands_resume_polling() -> None:
+    client = RecordingClient()
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, True)
+    await protocol.refresh()
+    await protocol.volume_set(30)
+    assert protocol.needs_poll
+    await protocol.refresh()
+    assert not protocol.needs_poll
+    await protocol.play_media(media())
+    assert protocol.needs_poll
+
+
+async def test_stop_does_not_wake_an_idle_speaker() -> None:
+    client = RecordingClient()
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, True)
+    await protocol.refresh()
+    client.events.clear()
+    await protocol.stop()
+    assert ("start", "stop") not in client.events
+    assert not protocol.needs_poll
+
+
+async def test_play_waiting_behind_an_idle_poll_resumes_polling() -> None:
+    client = RecordingClient(delay=0.02)
+    protocol, provider = make_protocol(client)
+    _idle_option(provider, True)
+    poll = asyncio.create_task(protocol.refresh())
+    await asyncio.sleep(0.005)  # the poll holds the lock and is about to pause polling
+    await protocol.play_media(media())
+    await poll
+    assert protocol.needs_poll  # the play ran after the pause decision and resumed
+    assert protocol.playback_state == PlaybackState.PLAYING

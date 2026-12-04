@@ -31,10 +31,14 @@ NATIVE_VOLUME_MAX: Final = 100
 # Setup data keys.
 CONF_HOSTS: Final = "hosts"
 CONF_STREAM_PORT: Final = "stream_port"
+CONF_IDLE_STANDBY: Final = "pause_polling_when_idle"
 
 # Public defaults. The host list is deliberately empty.
 DEFAULT_HOSTS: Final = ""
 DEFAULT_STREAM_PORT: Final = 8193
+# LG soundbars treat any incoming connection as activity and stay awake. Off by default:
+# Music Flow speakers (H3/H4/H5/H7) are not affected and keep their state current.
+DEFAULT_IDLE_STANDBY: Final = False
 
 # Polling and identity retry.
 POLL_INTERVAL: Final = 5

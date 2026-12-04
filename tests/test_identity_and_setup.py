@@ -13,7 +13,7 @@ from lg_musicflow.validation import parse_hosts, parse_stream_port
 
 PRODUCT_INFO = {
     "modelname": "NP8540",
-    "petname": "Kitchen",
+    "petname": "Speaker A",
     "info": {"wirelessmac": "aa-bb-cc-00-00-01", "btmac": "aa:bb:cc:00:00:09", "bever": "1.2"},
 }
 
@@ -41,7 +41,7 @@ def test_identity_from_product_info() -> None:
     assert identity is not None
     assert identity.mac == "AA:BB:CC:00:00:01"  # the Wi-Fi MAC, not the Bluetooth one
     assert identity.protocol_id == "lg_musicflow_aabbcc000001"
-    assert identity.name == "Kitchen"
+    assert identity.name == "Speaker A"
     assert identity.model == "NP8540"
     assert identity.software_version == "1.2"
 
@@ -107,7 +107,11 @@ def test_setup_validate() -> None:
 
     values, errors = validate({"hosts": "192.168.1.20; 192.168.1.21", "stream_port": 8193})
     assert errors == {}
-    assert values == {"hosts": "192.168.1.20,192.168.1.21", "stream_port": 8193}
+    assert values == {
+        "hosts": "192.168.1.20,192.168.1.21",
+        "stream_port": 8193,
+        "pause_polling_when_idle": False,
+    }
 
     _, errors = validate({"hosts": "speaker.local", "stream_port": 80})
     assert errors["hosts"].translation_key == "invalid_ipv4"
@@ -122,10 +126,21 @@ def test_setup_entries_match_config_entry_fields() -> None:
     from lg_musicflow.setup_flow import ENTRIES
 
     keys = [entry.key for entry in ENTRIES]
-    assert keys == ["hosts", "stream_port"]
+    assert keys == ["hosts", "stream_port", "pause_polling_when_idle"]
+    assert ENTRIES[2].default_value is False  # off by default: H5/H7 speakers do not need it
     prefilled = [replace(entry, value="x") for entry in ENTRIES]
     assert all(entry.value == "x" for entry in prefilled)
     assert ENTRIES[0].default_value == ""
+
+
+def test_setup_keeps_the_idle_option() -> None:
+    from lg_musicflow.setup_flow import validate
+
+    values, errors = validate(
+        {"hosts": "192.168.1.20", "stream_port": 8193, "pause_polling_when_idle": True}
+    )
+    assert errors == {}
+    assert values["pause_polling_when_idle"] is True
 
 
 def test_run_setup_loops_until_valid() -> None:
@@ -156,4 +171,8 @@ def test_run_setup_loops_until_valid() -> None:
     assert "hosts" in session.forms[1]["errors"]
     # the rejected value is shown again for correction
     assert session.forms[1]["entries"][0].value == "speaker.local"
-    assert session.finished == {"hosts": "192.168.1.20,192.168.1.21", "stream_port": 8193}
+    assert session.finished == {
+        "hosts": "192.168.1.20,192.168.1.21",
+        "stream_port": 8193,
+        "pause_polling_when_idle": False,
+    }

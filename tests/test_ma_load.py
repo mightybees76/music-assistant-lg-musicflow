@@ -26,4 +26,4 @@ def test_imports_against_the_real_server() -> None:
 
     assert callable(setup) and callable(run_setup)
     assert issubclass(LGMusicFlowProtocol, PlayerProtocol)
-    assert [entry.key for entry in ENTRIES] == ["hosts", "stream_port"]
+    assert [entry.key for entry in ENTRIES] == ["hosts", "stream_port", "pause_polling_when_idle"]

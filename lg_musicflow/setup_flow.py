@@ -10,7 +10,14 @@ from music_assistant_models.enums import ConfigEntryType
 
 from music_assistant.models.setup_flow import SetupFlowError
 
-from .constants import CONF_HOSTS, CONF_STREAM_PORT, DEFAULT_HOSTS, DEFAULT_STREAM_PORT
+from .constants import (
+    CONF_HOSTS,
+    CONF_IDLE_STANDBY,
+    CONF_STREAM_PORT,
+    DEFAULT_HOSTS,
+    DEFAULT_IDLE_STANDBY,
+    DEFAULT_STREAM_PORT,
+)
 from .validation import MAX_STREAM_PORT, MIN_STREAM_PORT, parse_hosts, parse_stream_port
 
 if TYPE_CHECKING:
@@ -39,6 +46,19 @@ ENTRIES = (
         required=True,
         default_value=DEFAULT_STREAM_PORT,
         range=(MIN_STREAM_PORT, MAX_STREAM_PORT),
+    ),
+    ConfigEntry(
+        key=CONF_IDLE_STANDBY,
+        type=ConfigEntryType.BOOLEAN,
+        label="Pause polling when idle (soundbars)",
+        description=(
+            "LG soundbars stay awake while they are polled. Turn this on to stop polling and "
+            "close the connection while a speaker is idle, so it can go to standby; changes "
+            "made with the LG app or remote then show only after the next command from "
+            "Music Assistant. Not needed for Music Flow speakers (H3, H4, H5, H7)."
+        ),
+        required=False,
+        default_value=DEFAULT_IDLE_STANDBY,
     ),
 )
 
@@ -69,7 +89,11 @@ def validate(submitted: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Setup
             translation_key="invalid_port",
             translation_args=[str(MIN_STREAM_PORT), str(MAX_STREAM_PORT)],
         )
-    values = {CONF_HOSTS: ",".join(hosts.hosts), CONF_STREAM_PORT: port}
+    values = {
+        CONF_HOSTS: ",".join(hosts.hosts),
+        CONF_STREAM_PORT: port,
+        CONF_IDLE_STANDBY: submitted.get(CONF_IDLE_STANDBY) is True,
+    }
     return values, errors
 
 

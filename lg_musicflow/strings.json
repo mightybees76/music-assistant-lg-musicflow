@@ -7,6 +7,10 @@
     "stream_port": {
       "label": "Compatibility stream port",
       "description": "TCP port of the HTTP server the speakers fetch audio from. It must be free on the Music Assistant host."
+    },
+    "pause_polling_when_idle": {
+      "label": "Pause polling when idle (soundbars)",
+      "description": "LG soundbars stay awake while they are polled. Turn this on to stop polling and close the connection while a speaker is idle, so it can go to standby; changes made with the LG app or remote then show only after the next command from Music Assistant. Not needed for Music Flow speakers (H3, H4, H5, H7)."
     }
   },
   "manifest": {

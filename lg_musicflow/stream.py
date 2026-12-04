@@ -13,7 +13,11 @@
 # - upstream reads have a read timeout, request logs are DEBUG, oversized headers get 431;
 # - releasing an object also ends the HTTP connections that still serve it;
 # - live streams (Music Assistant /source/ streams such as Spotify Connect, and radio
-#   /single/ streams without a duration) are rejected clearly; support is planned.
+#   /single/ streams without a duration) are served from ONE upstream connection whose
+#   first bytes are cached to answer the speaker's startup probes, then handed to its
+#   playback request: every GET of a /source/ URL claims the live session again, so
+#   probes must not reach Music Assistant one by one;
+# - Universal Group (/ugp/) streams are rejected clearly; support is planned.
 
 from __future__ import annotations
 
@@ -29,7 +33,8 @@ import socket
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
@@ -61,6 +66,9 @@ SYNTHETIC_MAX_START = 1024 * 1024
 # with it) while the speaker itself is paused and stops consuming.
 UPSTREAM_READ_TIMEOUT = 45.0
 CHUNK_BYTES = 128 * 1024
+# Live streams: bytes of the shared upstream connection cached for the speaker's probes
+# (the largest observed probe is bytes=0-131583).
+LIVE_PROBE_CACHE_BYTES = 256 * 1024
 _MEDIA_PATH = re.compile(r"^/audio-item-([0-9a-f-]{36})-(\d+)$", re.IGNORECASE)
 
 
@@ -78,6 +86,7 @@ class StreamKind(StrEnum):
     FILE = "file"  # downloaded and cached completely
     ESTIMATED = "estimated"  # MA /single/ MP3 with a size estimated from its duration
     FLOW = "flow"  # MA queue Flow Mode stream (the proven /flow/ + /single/ split)
+    LIVE = "live"  # MA live source (Spotify Connect) or radio: one shared connection
 
 
 def finite_stream_url(url: str) -> str:
@@ -95,8 +104,8 @@ def classify_stream_url(url: str, duration: int = 0) -> StreamKind:
     :param url: The resolved Music Assistant (or other) HTTP(S) URL.
     :param duration: The known duration in seconds, 0 when unknown.
     :raises LGMusicFlowStreamError: The URL is not HTTP(S).
-    :raises UnsupportedStreamFormatError: A Flow stream is not MP3, or the URL is a live
-        stream (Spotify Connect, radio), which is not supported yet.
+    :raises UnsupportedStreamFormatError: A Flow or live stream is not MP3, or the URL is
+        a Universal Group stream, which is not supported yet.
     """
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -110,13 +119,18 @@ def classify_stream_url(url: str, duration: int = 0) -> StreamKind:
                 f"supports MP3 Flow streams (got {Path(path).suffix or 'no extension'})"
             )
         return StreamKind.FLOW
-    if path.startswith("/source/") or (path.startswith("/single/") and duration <= 0):
-        # A live stream has no finite /single/ counterpart for the speaker's probes, and
-        # downloading it would never finish. Planned for a later version.
+    if path.startswith("/ugp/"):
         raise UnsupportedStreamFormatError(
-            "Live sources such as Spotify Connect and radio are not supported yet by the "
-            "LG Music Flow provider"
+            "Universal Group streams are not supported yet by the LG Music Flow provider"
         )
+    if path.startswith("/source/") or (path.startswith("/single/") and duration <= 0):
+        # a live stream: no finite counterpart for the probes, and a download never ends
+        if not is_mp3:
+            raise UnsupportedStreamFormatError(
+                "Music Assistant live stream is not MP3; the LG Music Flow provider only "
+                f"supports MP3 live streams (got {Path(path).suffix or 'no extension'})"
+            )
+        return StreamKind.LIVE
     if path.startswith("/single/") and is_mp3:
         return StreamKind.ESTIMATED
     return StreamKind.FILE
@@ -137,11 +151,104 @@ class PreparedStream:
     allowed_host: str
     expires_at: float
     kind: StreamKind = StreamKind.FILE
+    live: _LiveSource | None = field(default=None, repr=False)
 
     @property
     def synthetic(self) -> bool:
         """Return whether the size is synthetic (a continuous stream)."""
-        return self.kind is StreamKind.FLOW
+        return self.kind in (StreamKind.FLOW, StreamKind.LIVE)
+
+
+SessionGetter = Callable[[], Awaitable[aiohttp.ClientSession]]
+
+
+class _LiveSource:
+    """
+    One shared upstream connection for a live stream.
+
+    The speaker's short probes are answered from the first bytes of a single connection,
+    which is then handed over to its long playback request. A later long request (for
+    example a reconnect) opens a fresh connection, which claims the live session again.
+    """
+
+    def __init__(self, get_session: SessionGetter, url: str) -> None:
+        self._get_session = get_session
+        self.url = url
+        self.prefix = bytearray()
+        self._response: aiohttp.ClientResponse | None = None
+        self._eof = False
+        self._handed_over = False
+        self._lock = asyncio.Lock()
+        self.connections_opened = 0
+
+    async def _open(self) -> aiohttp.ClientResponse:
+        session = await self._get_session()
+        self.connections_opened += 1
+        response = await session.get(
+            self.url,
+            allow_redirects=True,
+            timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=UPSTREAM_READ_TIMEOUT),
+        )
+        if response.status >= 400:
+            response.close()
+            raise LGMusicFlowStreamError(f"Upstream media returned HTTP {response.status}")
+        return response
+
+    async def _fill(self, upto: int) -> None:
+        """Read the shared connection until the cache holds `upto` bytes (lock held)."""
+        upto = min(upto, LIVE_PROBE_CACHE_BYTES)
+        if self._handed_over or self._eof or len(self.prefix) >= upto:
+            return
+        if self._response is None:
+            self._response = await self._open()
+        while len(self.prefix) < upto:
+            chunk = await self._response.content.read(upto - len(self.prefix))
+            if not chunk:
+                self._eof = True
+                return
+            self.prefix.extend(chunk)
+
+    async def send_range(self, writer: asyncio.StreamWriter, start: int, length: int) -> None:
+        """Write `length` bytes starting at `start` to the speaker."""
+        end = start + length
+        response: aiohttp.ClientResponse | None = None
+        fresh = False
+        async with self._lock:
+            await self._fill(end)
+            if end <= len(self.prefix):
+                data = bytes(self.prefix[start:end])
+            elif not self._handed_over and not self._eof:
+                # the long request takes the shared connection over after the cache
+                data = bytes(self.prefix[start:])
+                response, self._response = self._response, None
+                self._handed_over = True
+            elif self._eof:
+                data = bytes(self.prefix[start:end])
+            else:
+                data = b""
+                fresh = True
+        if data:
+            writer.write(data)
+            await writer.drain()
+        remaining = length - len(data)
+        if not remaining or (response is None and not fresh):
+            return
+        skip = max(0, start - len(self.prefix)) if response is not None else start
+        if fresh:
+            _LOGGER.debug("Opening a fresh live upstream connection for %s", self.url)
+            response = await self._open()
+        if response is None:
+            return
+        try:
+            await _copy_response(response, writer, skip=skip, length=remaining)
+        finally:
+            response.close()
+
+    def close(self) -> None:
+        """Close the shared connection if it was never handed over."""
+        if self._response is not None:
+            self._response.close()
+            self._response = None
 
 
 async def _copy_response(
@@ -261,6 +368,16 @@ class LGMusicFlowStreamManager:
                     ttl=FLOW_STREAM_TTL_SECONDS,
                     kind=kind,
                 )
+            if kind is StreamKind.LIVE:
+                return await self._async_register_stream(
+                    allowed_host=allowed_host,
+                    content_type="audio/mpeg",
+                    size=FLOW_STREAM_BYTES,
+                    upstream_url=original_url,
+                    ttl=FLOW_STREAM_TTL_SECONDS,
+                    kind=kind,
+                    live=_LiveSource(self._async_get_session, original_url),
+                )
             if kind is StreamKind.ESTIMATED:
                 return await self._async_register_stream(
                     allowed_host=allowed_host,
@@ -362,6 +479,7 @@ class LGMusicFlowStreamManager:
         is_flow: bool = False,
         ttl: int = STREAM_TTL_SECONDS,
         kind: StreamKind = StreamKind.FILE,
+        live: _LiveSource | None = None,
     ) -> PreparedStream:
         """Register a cached file or Music Assistant stream."""
         object_id = self._new_object_id()
@@ -379,6 +497,7 @@ class LGMusicFlowStreamManager:
             allowed_host=allowed_host,
             expires_at=time.monotonic() + ttl,
             kind=kind,
+            live=live,
         )
         self._entries[object_id] = prepared
         _LOGGER.debug("Registered %s object %s for %s", kind, object_id, allowed_host)
@@ -399,6 +518,8 @@ class LGMusicFlowStreamManager:
                 task.cancel()
         if entry is None:
             return
+        if entry.live is not None:
+            entry.live.close()
         if entry.path is not None:
             await asyncio.to_thread(self._unlink, entry.path)
 
@@ -669,6 +790,9 @@ class LGMusicFlowStreamManager:
                 # live stream has no seekable tail, so report that no tag is present.
                 writer.write(bytes(ID3V1_TAG_BYTES))
                 await writer.drain()
+                return
+            if entry.live is not None:
+                await entry.live.send_range(writer, start, length)
                 return
             # Legacy LG players issue several short range probes before the
             # long playback request. Serve probes from MA's finite /single/

@@ -12,8 +12,10 @@ from .client import LGMusicFlowClient
 from .constants import (
     ATTACH_CHECK_DELAY,
     CONF_HOSTS,
+    CONF_IDLE_STANDBY,
     CONF_STREAM_PORT,
     DEFAULT_HOSTS,
+    DEFAULT_IDLE_STANDBY,
     DEFAULT_STREAM_PORT,
     IDENTITY_RETRY_INITIAL,
     IDENTITY_RETRY_MAX,
@@ -46,6 +48,7 @@ class LGMusicFlowProvider(PlayerProvider):
         super().__init__(mass, manifest, config, supported_features)
         self.stream_manager: LGMusicFlowStreamManager | None = None
         self.hosts: list[str] = []
+        self.pause_polling_when_idle = DEFAULT_IDLE_STANDBY
         # protocol objects by speaker address; kept while the provider is loaded so a
         # protocol that is detached (player disabled) can be registered again
         self._protocols_by_host: dict[str, LGMusicFlowProtocol] = {}
@@ -74,6 +77,11 @@ class LGMusicFlowProvider(PlayerProvider):
     async def handle_async_init(self) -> None:
         """Start the provider-wide H5 compatibility stream server."""
         self.hosts, port = self._read_settings()
+        self.pause_polling_when_idle = (
+            self.get_setup_value(CONF_IDLE_STANDBY, DEFAULT_IDLE_STANDBY) is True
+        )
+        if self.pause_polling_when_idle:
+            self.logger.info("Polling pauses while a speaker is idle (soundbar option)")
         if not self.hosts:
             self.logger.warning("No LG Music Flow speaker addresses are configured")
         self.stream_manager = LGMusicFlowStreamManager(port=port, session=self.mass.http_session)

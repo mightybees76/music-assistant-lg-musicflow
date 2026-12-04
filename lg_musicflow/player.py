@@ -135,6 +135,8 @@ class LGMusicFlowProtocol(PlayerProtocol):
         self._refresh_task: asyncio.Task[None] | None = None
         self._current_object_id: str | None = None
         self._unavailable_since: float | None = None
+        # polling suspended (and the connection closed) while idle; see needs_poll
+        self._idle_suspended = False
         self._attr_name = identity.name
         self._attr_supported_features = set(FEATURES)
         self._attr_device_info = build_device_info(identity)
@@ -160,6 +162,27 @@ class LGMusicFlowProtocol(PlayerProtocol):
     def default_live_source_quality(self) -> PlaybackQuality | None:
         """Stream live sources as MP3 by default."""
         return PlaybackQuality.COMPRESSED
+
+    @property
+    def needs_poll(self) -> bool:
+        """
+        Poll, unless polling is suspended while idle.
+
+        With the provider's "pause polling when idle" option (for soundbars, which a
+        connection keeps awake), polling stops and the connection is closed once the
+        speaker is idle, and resumes with the next command from Music Assistant.
+        """
+        return not self._idle_suspended
+
+    @property
+    def idle_suspended(self) -> bool:
+        """Return whether polling is suspended because the speaker is idle."""
+        return self._idle_suspended
+
+    def _resume_polling(self) -> None:
+        if self._idle_suspended:
+            self.logger.debug("Resuming polling of %s", self.label)
+            self._idle_suspended = False
 
     @property
     def poll_interval(self) -> int:
@@ -238,7 +261,16 @@ class LGMusicFlowProtocol(PlayerProtocol):
             except LGMusicFlowError as err:
                 self._set_unavailable(err)
                 return
-        self.apply_state(state)
+            self.apply_state(state)
+            # decided inside the lock: a command waiting for it runs afterwards and resumes
+            if (
+                self._lg_provider.pause_polling_when_idle
+                and self.playback_state == PlaybackState.IDLE
+                and self._current_object_id is None
+            ):
+                self.logger.debug("%s is idle: pausing polling until the next command", self.label)
+                self._idle_suspended = True
+                await self.client.async_close()
 
     def _set_unavailable(self, err: Exception) -> None:
         if self._unavailable_since is None:
@@ -286,6 +318,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
         if manager is None:
             raise PlayerCommandFailed("LG Music Flow stream server is not running")
         async with self._transaction_lock:
+            self._resume_polling()
             url = await self.mass.streams.resolve_stream_url(self.protocol_id, media)
             duration = max(0, int(media.duration or 0))
             try:
@@ -348,10 +381,12 @@ class LGMusicFlowProtocol(PlayerProtocol):
     async def stop(self) -> None:
         """Stop playback and release the stream object."""
         async with self._transaction_lock:
-            try:
-                await self.client.async_media_stop()
-            except LGMusicFlowError as err:
-                self.logger.debug("Unable to stop LG Music Flow %s: %s", self.host, err)
+            if not self._idle_suspended:
+                # an idle speaker with polling paused has nothing to stop: do not wake it
+                try:
+                    await self.client.async_media_stop()
+                except LGMusicFlowError as err:
+                    self.logger.debug("Unable to stop LG Music Flow %s: %s", self.host, err)
             await self._async_release_stream()
         self._attr_playback_state = PlaybackState.IDLE
         self._attr_current_media = None
@@ -376,6 +411,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
     ) -> None:
         """Run one client command inside the transaction lock."""
         async with self._transaction_lock:
+            self._resume_polling()
             try:
                 await command(*args)
             except LGMusicFlowError as err:

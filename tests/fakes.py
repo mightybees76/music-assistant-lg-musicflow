@@ -55,7 +55,7 @@ class FakePlayer:
 
     def __init__(self, protocol: Any) -> None:
         self.player_id = "pl" + protocol.protocol_id[-6:]
-        self.name = "Kitchen Speaker"
+        self.name = "Speaker A in MA"
         self.attached_protocols = {protocol.protocol_id: protocol}
 
     def update_state(self, force_update: bool = False, signal_event: bool = True) -> None:

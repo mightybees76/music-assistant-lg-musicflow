@@ -51,7 +51,7 @@ provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO
    player, and it must register by itself after it is switched on.
 4. **Controls.** Volume up/down and mute from Music Assistant; confirm on the speaker and
    that the slider follows changes made in the LG app within about 5 seconds.
-5. **Single track.** Play one track on Kitchen. Expect `Playing flow object ... on Kitchen`,
+5. **Single track.** Play one track on Speaker A. Expect `Playing flow object ... on Speaker A`,
    then (debug) H5 requests on port 8193 progressing from `HEAD` through the short ranges
    to the long `bytes=45-` request, and audio.
 6. **Buffering.** While the speaker buffers (`PLAY_INFO` `playing: 4`), Music Assistant must
@@ -65,9 +65,13 @@ provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO
    multi-track success until this passes.
 8. **Units check.** In the debug `PLAY_INFO` lines, confirm `position` counts seconds and
    that `vol` matches the speaker's volume scale (0-100 expected).
-9. **Spotify Connect (not supported yet).** Starting Spotify Connect on Kitchen must fail
-   at once with "Live sources such as Spotify Connect and radio are not supported yet",
-   without hanging or a 180-second download. Spotify tracks queued from Music Assistant's
-   Spotify music provider play through Flow Mode like any other queue.
+9. **Spotify Connect.** In the Spotify app pick the speaker's "Music Assistant | ..."
+   device. Expect `Playing live object ... on <player>`, then exactly ONE
+   `Got GET request to /source/...` line from Music Assistant (the speaker's probes are
+   answered from the cached first bytes), then audio, a few seconds behind the app. Then
+   check: skip a track and pause/resume from the Spotify app, change volume from the app,
+   and switch the app to another device and back. A second `/source/` GET is expected only
+   on a reconnect or restart.
+9b. **Radio.** Play an internet radio station from Music Assistant: also a `live` object.
 10. **Format failure.** Not reachable from the UI with MP3 forced. A non-MP3 Flow stream
     would fail at once with `Unplayable media`, never with a 180-second download.

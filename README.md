@@ -4,7 +4,7 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.3.4).** Targets the Music Assistant DEV server
+> **Status: alpha (v0.4.0).** Targets the Music Assistant DEV server
 > (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
 
 ## Acknowledgements
@@ -19,7 +19,7 @@ adapted from that project (MIT). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICE
 ## How it works
 
 ```text
-Music Assistant queue
+Music Assistant queue / Spotify Connect / radio
                  |
    LG Music Flow provider (one native protocol per speaker)
                  |
@@ -55,6 +55,11 @@ Music Assistant queue
 
 To change the addresses later, run the provider's setup again (reconfigure).
 
+**Soundbar owners:** LG soundbars stay awake while they are polled. Turn on **Pause polling
+when idle (soundbars)** in the setup to stop polling while a speaker is idle, so it can go
+to standby. Changes made with the LG app or remote then show in Music Assistant only after
+the next command from it. Music Flow speakers (H3, H4, H5, H7) do not need this option.
+
 ## Supported
 
 - Queue playback in Flow Mode, with track progress and transitions tracked by Music
@@ -64,16 +69,17 @@ To change the addresses later, run the provider's setup again (reconfigure).
   the same position a few seconds after you press play. The H5 drops its stream when it
   pauses, so a true pause is not possible.
 - Finite media such as announcements and TTS files (downloaded and cached, up to 256 MiB).
+- **Spotify Connect and radio (new in 0.4.0, being tested).** Music Assistant delivers these
+  as live streams with no finite counterpart for the H5's startup probes, and every new
+  request for a Spotify Connect stream claims the Spotify session again. The provider opens
+  one upstream connection, answers the probes from its first 256 KiB and hands the same
+  connection to the speaker's playback request. Audio runs a few seconds behind the Spotify
+  app's own timeline.
 
 ## Known limitations
 
-- **Spotify Connect and radio are not supported yet.** Music Assistant delivers live
-  sources as live streams with no finite `/single/` counterpart for the H5's startup
-  probes, and every new request for a Spotify Connect stream claims the session again.
-  Playing one fails at once with "not supported yet". Support is planned for a later
-  version: one upstream connection whose first bytes answer the probes, handed on to the
-  playback request. Spotify as a Music Assistant music provider (tracks in a queue) plays
-  through the normal Flow Mode path.
+- **Universal Group players are not supported yet.** Playing to a Universal Group that
+  contains an LG speaker fails at once with "not supported yet".
 
 - **No synchronized grouping.** Two speakers in a Music Assistant group each receive their
   own stream and will drift apart. Native LG master/slave grouping (`spktype` 1/2) is
