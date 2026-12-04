@@ -41,3 +41,5 @@ POLL_INTERVAL: Final = 5
 POLL_INTERVAL_UNAVAILABLE: Final = 30
 IDENTITY_RETRY_INITIAL: Final = 15.0
 IDENTITY_RETRY_MAX: Final = 300.0
+# Seconds after registering a speaker before checking that Music Assistant attached it.
+ATTACH_CHECK_DELAY: Final = 10.0

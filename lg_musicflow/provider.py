@@ -10,6 +10,7 @@ from music_assistant.models.player_provider import PlayerProvider
 
 from .client import LGMusicFlowClient
 from .constants import (
+    ATTACH_CHECK_DELAY,
     CONF_HOSTS,
     CONF_STREAM_PORT,
     DEFAULT_HOSTS,
@@ -52,6 +53,7 @@ class LGMusicFlowProvider(PlayerProvider):
         self._pending: dict[str, tuple[float, float]] = {}
         self._discovery_lock = asyncio.Lock()
         self._retry_task: asyncio.Task[None] | None = None
+        self._attach_checks: set[asyncio.Task[None]] = set()
 
     def _read_settings(self) -> tuple[list[str], int]:
         """Read the (decrypted) setup values."""
@@ -100,7 +102,7 @@ class LGMusicFlowProvider(PlayerProvider):
         """Register one speaker, reading its identity first when it is not known yet."""
         if (protocol := self._protocols_by_host.get(host)) is not None:
             if self.get_protocol(protocol.protocol_id) is None:
-                await self.mass.players.register(protocol)
+                await self._async_register(protocol)
             return
         identity = await self._async_read_identity(host)
         if identity is None:
@@ -127,7 +129,46 @@ class LGMusicFlowProvider(PlayerProvider):
             host,
             identity.mac,
         )
+        await self._async_register(protocol)
+
+    async def _async_register(self, protocol: LGMusicFlowProtocol) -> None:
+        """Register a protocol and check later that Music Assistant attached it."""
         await self.mass.players.register(protocol)
+        task = asyncio.get_running_loop().create_task(
+            self._async_check_attached(protocol), name=f"lg_musicflow_attach_{protocol.host}"
+        )
+        self._attach_checks.add(task)
+        task.add_done_callback(self._attach_checks.discard)
+
+    async def _async_check_attached(self, protocol: LGMusicFlowProtocol) -> None:
+        """
+        Warn when a registered speaker was not attached to a player.
+
+        Music Assistant leaves a protocol unattached, without logging why, when the player
+        it belongs to is disabled. That is typically the DLNA or Chromecast player of the
+        same speaker, which the native protocol links to by MAC and IP address.
+        """
+        await asyncio.sleep(ATTACH_CHECK_DELAY)
+        if self.unloading or self._protocols_by_host.get(protocol.host) is not protocol:
+            return
+        if protocol.player is not None:
+            self.logger.debug(
+                "LG Music Flow %s (%s) is attached to player %s",
+                protocol.name,
+                protocol.host,
+                getattr(protocol.player, "player_id", "?"),
+            )
+            return
+        self.logger.warning(
+            "LG Music Flow %s (%s, %s) was registered but Music Assistant did not attach it "
+            "to a player. This usually means the player it belongs to is disabled, for example "
+            "a disabled DLNA or Chromecast player of the same speaker: enable that player under "
+            "Settings > Players (to stop DLNA or Chromecast being used, switch off just that "
+            "output in the player's settings instead of disabling the player).",
+            protocol.name,
+            protocol.host,
+            protocol.identity.mac,
+        )
 
     async def _async_read_identity(self, host: str) -> SpeakerIdentity | None:
         """Read the stable identity of one speaker (one PRODUCT_INFO request)."""
@@ -185,6 +226,9 @@ class LGMusicFlowProvider(PlayerProvider):
 
     async def unload(self, is_removed: bool = False) -> None:
         """Stop background work, close speaker connections and the stream server."""
+        for task in tuple(self._attach_checks):
+            task.cancel()
+        self._attach_checks.clear()
         if self._retry_task is not None:
             self._retry_task.cancel()
             try:

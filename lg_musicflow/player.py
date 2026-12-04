@@ -112,6 +112,10 @@ class LGMusicFlowProtocol(PlayerProtocol):
     _attr_role = ProtocolRole.NATIVE
     _attr_type = PlayerType.PLAYER
     _attr_needs_poll = True
+    # The H5 closes its HTTP connection as soon as it pauses (observed on hardware). It can
+    # not resume a continuous stream at that offset, so Music Assistant stops it instead of
+    # pausing, shows the queue as paused and resumes by restarting the stream where it was.
+    _attr_stops_on_pause = True
 
     def __init__(
         self,
@@ -161,6 +165,13 @@ class LGMusicFlowProtocol(PlayerProtocol):
     def poll_interval(self) -> int:
         """Poll often while reachable, back off while unreachable."""
         return POLL_INTERVAL if self._attr_available else POLL_INTERVAL_UNAVAILABLE
+
+    @property
+    def label(self) -> str:
+        """Return the name to log with: the Music Assistant player name once attached."""
+        if (player := self.player) is not None and (name := getattr(player, "name", None)):
+            return str(name)
+        return self.name or self.host
 
     @property
     def current_object_id(self) -> str | None:
@@ -232,7 +243,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
     def _set_unavailable(self, err: Exception) -> None:
         if self._unavailable_since is None:
             self._unavailable_since = time.time()
-            self.logger.info("LG Music Flow %s (%s) is unavailable: %s", self.name, self.host, err)
+            self.logger.info("LG Music Flow %s (%s) is unavailable: %s", self.label, self.host, err)
         else:
             self.logger.debug("LG Music Flow %s still unavailable: %s", self.host, err)
         self._attr_available = False
@@ -241,7 +252,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
     def apply_state(self, state: dict[str, Any]) -> None:
         """Publish a state read with LGMusicFlowClient.async_get_state."""
         if self._unavailable_since is not None:
-            self.logger.info("LG Music Flow %s (%s) is available again", self.name, self.host)
+            self.logger.info("LG Music Flow %s (%s) is available again", self.label, self.host)
             self._unavailable_since = None
         self._attr_available = True
         play = state.get("play") if isinstance(state.get("play"), dict) else {}
@@ -290,7 +301,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
                 raise PlayerCommandFailed(f"Could not prepare the stream: {err}") from err
             self._current_object_id = prepared.object_id
             self.logger.info(
-                "Playing %s object %s on %s", prepared.kind, prepared.object_id, self.name
+                "Playing %s object %s on %s", prepared.kind, prepared.object_id, self.label
             )
             try:
                 result = await self.client.async_play_media(
@@ -302,11 +313,11 @@ class LGMusicFlowProtocol(PlayerProtocol):
                 )
             except LGMusicFlowError as err:
                 await self._async_release_stream()
-                raise PlayerCommandFailed(f"{self.name} rejected playback: {err}") from err
+                raise PlayerCommandFailed(f"{self.label} rejected playback: {err}") from err
             if result.failed:
                 await self._async_release_stream()
                 raise PlayerCommandFailed(
-                    f"{self.name} neither acknowledged nor started the stream "
+                    f"{self.label} neither acknowledged nor started the stream "
                     f"(state {result.playback_state}, uri {result.uri!r})"
                 )
             if not result.acknowledged:
@@ -368,7 +379,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
             try:
                 await command(*args)
             except LGMusicFlowError as err:
-                raise PlayerCommandFailed(f"{self.name}: {err}") from err
+                raise PlayerCommandFailed(f"{self.label}: {err}") from err
 
     async def _async_release_stream(self) -> None:
         object_id, self._current_object_id = self._current_object_id, None
