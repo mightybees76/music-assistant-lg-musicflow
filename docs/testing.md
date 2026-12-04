@@ -56,6 +56,9 @@ provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO
    to the long `bytes=45-` request, and audio.
 6. **Buffering.** While the speaker buffers (`PLAY_INFO` `playing: 4`), Music Assistant must
    show playing, not stop or skip.
+6b. **Pause.** Pause for 5 seconds, resume; then pause for 2 minutes, resume. Both must
+   resume at the same position after a few seconds (a new `Playing flow object` line is
+   expected: resuming restarts the stream), with the queue shown as paused meanwhile.
 7. **Three tracks.** Play a queue and let track 1 → 2 → 3 play out naturally. Music
    Assistant's title and progress must follow, and the log must show no new
    `Playing ... object` (no second `LOCAL_PLAY_URL`) at the boundaries. Do not record
