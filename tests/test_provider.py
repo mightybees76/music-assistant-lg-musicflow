@@ -7,7 +7,7 @@ import logging
 from typing import Any
 
 import pytest
-from fakes import RecordingClient, encrypt, make_provider
+from fakes import RecordingClient, SpeakerNetwork, encrypt, make_provider
 
 from lg_musicflow import provider as provider_module
 from lg_musicflow.exceptions import LGMusicFlowError
@@ -18,33 +18,39 @@ INFO = {
     SPEAKER_A: {
         "modelname": "NP8540",
         "petname": "Speaker A",
-        "info": {"wirelessmac": "aa:bb:cc:00:00:01"},
+        "info": {"wirelessmac": "aa:bb:cc:00:00:01", "btmac": "aa:bb:cc:00:00:09"},
     },
     SPEAKER_B: {
         "modelname": "NP8540",
         "petname": "Speaker B",
-        "info": {"wirelessmac": "aa:bb:cc:00:00:02"},
+        "info": {"wirelessmac": "aa:bb:cc:00:00:02", "btmac": "aa:bb:cc:00:00:08"},
     },
 }
 
 
 class FakeClient(RecordingClient):
     offline: set[str] = set()
-    info = INFO
+    speaker_info = INFO
+    shared_network: SpeakerNetwork | None = None
 
     def __init__(self, host: str, *args: Any, **kwargs: Any) -> None:
         super().__init__(host)
+        self.network = self.shared_network
 
     async def async_get_product_info(self) -> dict[str, Any]:
         if self.host in self.offline:
             raise LGMusicFlowError(f"Connection to {self.host}:9741 failed")
-        return self.info[self.host]
+        info = self.speaker_info[self.host]
+        if self.network is not None:
+            return self.network.product_info(self.host, info)
+        return info
 
 
 @pytest.fixture
 def fake_client(monkeypatch: pytest.MonkeyPatch) -> type[FakeClient]:
     FakeClient.offline = set()
-    FakeClient.info = dict(INFO)
+    FakeClient.speaker_info = dict(INFO)
+    FakeClient.shared_network = SpeakerNetwork()
     monkeypatch.setattr(provider_module, "LGMusicFlowClient", FakeClient)
     return FakeClient
 
@@ -142,7 +148,7 @@ async def test_deferred_speaker_is_registered_once_reachable(
 
 
 async def test_speaker_without_mac_is_deferred(fake_client: type[FakeClient]) -> None:
-    fake_client.info = {**INFO, SPEAKER_B: {"modelname": "NP8540", "info": {}}}
+    fake_client.speaker_info = {**INFO, SPEAKER_B: {"modelname": "NP8540", "info": {}}}
     provider = make_provider(setup_data())
     provider.hosts = [SPEAKER_A, SPEAKER_B]
     await provider.discover_players()
@@ -181,7 +187,7 @@ async def test_detached_protocol_is_registered_again(fake_client: type[FakeClien
 
 
 async def test_same_mac_on_two_addresses(fake_client: type[FakeClient]) -> None:
-    fake_client.info = {**INFO, SPEAKER_B: INFO[SPEAKER_A]}
+    fake_client.speaker_info = {**INFO, SPEAKER_B: INFO[SPEAKER_A]}
     provider = make_provider(setup_data())
     provider.hosts = [SPEAKER_A]
     await provider.discover_players()

@@ -8,7 +8,8 @@
 #   acknowledgement that does not arrive before the timeout, verifying the outcome
 #   with PLAY_INFO_REQ instead;
 # - async_get_state polls only the dynamic endpoints the provider publishes;
-# - a cancelled command drops the connection so no stale response is read later.
+# - a cancelled command drops the connection so no stale response is read later;
+# - GROUP_SET / GROUP_DESTROY for native grouping (from a capture of the LG app).
 # The command sequence, payloads and response matching are unchanged.
 
 from __future__ import annotations
@@ -281,6 +282,14 @@ class LGMusicFlowClient:
         """Set sound mode / equalizer preset."""
         await self.async_send_command("EQ_SETTING", {"type": 0, "value": eq_code})
         await self.async_send_command("EQ_SETTING", {"type": 4, "value": 1})
+
+    async def async_group_set(self, grinfo: str) -> None:
+        """Send a group definition (see grouping.build_grinfo)."""
+        await self.async_send_command("GROUP_SET", {"grinfo": grinfo, "isAllWired": False})
+
+    async def async_group_destroy(self) -> None:
+        """Leave or dissolve the speaker's group."""
+        await self.async_send_command("GROUP_DESTROY")
 
     async def async_power_off(self) -> None:
         """Send power off command to put the speaker in standby."""

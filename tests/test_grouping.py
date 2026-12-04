@@ -1,0 +1,288 @@
+"""Native LG grouping: the group definition, topology and the provider's coordination."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from fakes import SpeakerNetwork, make_provider
+from music_assistant_models.enums import PlayerFeature
+from music_assistant_models.errors import PlayerCommandFailed
+from test_provider import INFO, SPEAKER_A, SPEAKER_B, FakeClient, setup_data
+
+from lg_musicflow import provider as provider_module
+from lg_musicflow.constants import TOPOLOGY_REFRESH_POLLS
+from lg_musicflow.grouping import (
+    GroupSlave,
+    Topology,
+    build_grinfo,
+    group_id_for,
+    parse_topology,
+)
+
+SPEAKER_C = "192.168.1.22"
+
+# The structure the official app sent for one slave (verified against the capture and on
+# two H5 units); the values here are placeholders.
+ONE_SLAVE = (
+    '<envelope><grnum>1</grnum><gr id="1"><groupid>20</groupid><grcol>1</grcol>'
+    "<master><ipAddr>192.168.1.20</ipAddr><name>Speaker A</name>"
+    "<device_id>MUSICFLOW/AA:BB:CC:00:00:09</device_id></master>"
+    '<slave><num>1</num><item id="1"><ipAddr>192.168.1.21</ipAddr><model>NP8540</model>'
+    "</item></slave><del><num>0</num></del></gr></envelope>"
+)
+
+
+def test_one_slave_definition_matches_the_app() -> None:
+    built = build_grinfo(
+        "192.168.1.20", "Speaker A", "AA:BB:CC:00:00:09", [GroupSlave("192.168.1.21", "NP8540")]
+    )
+    assert built == ONE_SLAVE
+
+
+def test_several_slaves_are_numbered() -> None:
+    built = build_grinfo(
+        "192.168.1.20",
+        "Speaker A",
+        "AA:BB:CC:00:00:09",
+        [GroupSlave("192.168.1.21", "NP8540"), GroupSlave("192.168.1.22", "NP8740")],
+    )
+    assert "<slave><num>2</num>" in built
+    assert '<item id="2"><ipAddr>192.168.1.22</ipAddr><model>NP8740</model></item>' in built
+
+
+def test_definition_escapes_names() -> None:
+    built = build_grinfo("10.0.0.5", "Rock & <Roll>", "AA", [GroupSlave("10.0.0.6", "NP8540")])
+    assert "<name>Rock &amp; &lt;Roll&gt;</name>" in built
+
+
+def test_definition_needs_a_slave() -> None:
+    with pytest.raises(ValueError):
+        build_grinfo("10.0.0.5", "A", "AA", [])
+
+
+def test_group_id_is_the_masters_last_octet() -> None:
+    assert group_id_for("10.0.0.42") == 42
+
+
+@pytest.mark.parametrize(
+    ("info", "topology"),
+    [
+        ({"info": {"groupid": 76, "spktype": 1}}, Topology(76, 1)),
+        ({"info": {"groupid": "76", "spktype": "2"}}, Topology(76, 2)),
+        ({"info": {"groupid": 0, "spktype": 0}}, Topology(0, 0)),
+        ({"info": {}}, Topology(0, 0)),
+        ({}, Topology(0, 0)),
+        ({"info": {"groupid": True, "spktype": None}}, Topology(0, 0)),
+    ],
+)
+def test_parse_topology(info: dict[str, Any], topology: Topology) -> None:
+    assert parse_topology(info) == topology
+
+
+def test_topology_roles() -> None:
+    assert Topology(76, 1).master and not Topology(76, 1).slave
+    assert Topology(76, 2).slave and Topology(76, 2).grouped
+    assert not Topology(0, 1).grouped  # no group id: alone
+    assert not Topology(0, 0).grouped
+
+
+@pytest.fixture
+def network(monkeypatch: pytest.MonkeyPatch) -> SpeakerNetwork:
+    monkeypatch.setattr(provider_module, "GROUP_SETTLE_DELAY", 0.0)
+    FakeClient.offline = set()
+    FakeClient.speaker_info = {
+        **INFO,
+        SPEAKER_C: {"modelname": "NP8740", "info": {"wirelessmac": "aa:bb:cc:00:00:03"}},
+    }
+    FakeClient.shared_network = SpeakerNetwork()
+    monkeypatch.setattr(provider_module, "LGMusicFlowClient", FakeClient)
+    return FakeClient.shared_network
+
+
+async def _provider(hosts: list[str]) -> Any:
+    provider = make_provider(setup_data())
+    provider.hosts = hosts
+    await provider.discover_players()
+    return provider, {protocol.host: protocol for protocol in provider.speakers}
+
+
+async def test_speakers_offer_native_grouping(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a = speakers[SPEAKER_A]
+    assert PlayerFeature.SET_MEMBERS in a.supported_features
+    assert a.can_group_with == {provider.instance_id}
+    assert a.prefer_native_grouping
+    assert a.group_members == []
+    await provider.unload()
+
+
+async def test_form_a_group(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    # the app's order: the slave first, then the master, both with the same definition
+    assert network.commands == [("GROUP_SET", SPEAKER_B), ("GROUP_SET", SPEAKER_A)]
+    assert network.grinfo[0] == network.grinfo[1]
+    assert "<groupid>20</groupid>" in network.grinfo[0]
+    assert "MUSICFLOW/AA:BB:CC:00:00:09" in network.grinfo[0]
+    # read back from the speakers
+    assert a.topology == Topology(20, 1)
+    assert b.topology == Topology(20, 2)
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    assert b.synced_to == a.protocol_id
+    assert b.group_members == []
+    await provider.unload()
+
+
+async def test_dissolve_a_group(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    network.commands.clear()
+    await a.set_members(player_ids_to_remove=[b.protocol_id])
+    # with the last slave gone the group ends: GROUP_DESTROY to every speaker
+    assert sorted(network.commands) == [("GROUP_DESTROY", SPEAKER_A), ("GROUP_DESTROY", SPEAKER_B)]
+    assert a.group_members == [] and b.synced_to is None
+    await provider.unload()
+
+
+async def test_ungroup_a_slave(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    await b.ungroup()  # Music Assistant's default: the leader removes the member
+    assert a.group_members == []
+    assert not a.topology.grouped and not b.topology.grouped
+    await provider.unload()
+
+
+async def test_leader_leaving_dissolves(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    await a.ungroup()
+    assert not a.topology.grouped and not b.topology.grouped
+    await provider.unload()
+
+
+async def test_add_a_third_speaker(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B, SPEAKER_C])
+    a, b, c = speakers[SPEAKER_A], speakers[SPEAKER_B], speakers[SPEAKER_C]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    network.commands.clear()
+    await a.set_members(player_ids_to_add=[c.protocol_id])
+    assert network.commands == [
+        ("GROUP_SET", SPEAKER_B),
+        ("GROUP_SET", SPEAKER_C),
+        ("GROUP_SET", SPEAKER_A),
+    ]
+    assert "<slave><num>2</num>" in network.grinfo[-1]
+    assert a.group_members == [a.protocol_id, b.protocol_id, c.protocol_id]
+    # removing one of three keeps the others grouped
+    network.commands.clear()
+    await a.set_members(player_ids_to_remove=[b.protocol_id])
+    assert network.commands[0] == ("GROUP_DESTROY", SPEAKER_B)
+    assert a.group_members == [a.protocol_id, c.protocol_id]
+    assert not b.topology.grouped
+    await provider.unload()
+
+
+async def test_member_of_another_group_leaves_it_first(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B, SPEAKER_C])
+    a, b, c = speakers[SPEAKER_A], speakers[SPEAKER_B], speakers[SPEAKER_C]
+    await b.set_members(player_ids_to_add=[c.protocol_id])  # B leads C
+    network.commands.clear()
+    await a.set_members(player_ids_to_add=[c.protocol_id])  # C moves to A
+    assert network.commands[0] == ("GROUP_DESTROY", SPEAKER_C)
+    assert a.group_members == [a.protocol_id, c.protocol_id]
+    await provider.unload()
+
+
+async def test_no_change_sends_nothing(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_remove=[b.protocol_id])  # nothing to dissolve
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    network.commands.clear()
+    await a.set_members(player_ids_to_add=[b.protocol_id])  # already this group
+    assert network.commands == []
+    await provider.unload()
+
+
+async def test_speakers_that_do_not_report_the_group_fail(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    network.group_set = lambda host, grinfo: None  # type: ignore[method-assign]
+    with pytest.raises(PlayerCommandFailed, match="did not report the requested group"):
+        await a.set_members(player_ids_to_add=[b.protocol_id])
+    await provider.unload()
+
+
+async def test_leader_without_bluetooth_mac_cannot_lead(network: SpeakerNetwork) -> None:
+    FakeClient.speaker_info = {
+        **INFO,
+        SPEAKER_A: {"modelname": "NP8540", "info": {"wirelessmac": "aa:bb:cc:00:00:01"}},
+    }
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    with pytest.raises(PlayerCommandFailed, match="Bluetooth MAC"):
+        await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert network.commands == []
+    await provider.unload()
+
+
+async def test_joining_slave_releases_its_own_stream(network: SpeakerNetwork) -> None:
+    from fakes import FakeStreamManager
+
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    manager = FakeStreamManager()
+    provider.stream_manager = manager
+    b._current_object_id = "7"
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert manager.released == ["7"]
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_group_formed_elsewhere_is_picked_up(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    # the LG app groups them
+    grinfo = build_grinfo(SPEAKER_A, "A", "AA:BB", [GroupSlave(SPEAKER_B, "NP8540")])
+    network.group_set(SPEAKER_B, grinfo)
+    network.group_set(SPEAKER_A, grinfo)
+    for protocol in (a, b):
+        protocol._polls_since_topology = TOPOLOGY_REFRESH_POLLS - 1
+        await protocol.refresh()
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    await provider.unload()
+
+
+async def test_topology_read_at_discovery(network: SpeakerNetwork) -> None:
+    grinfo = build_grinfo(SPEAKER_A, "A", "AA:BB", [GroupSlave(SPEAKER_B, "NP8540")])
+    network.group_set(SPEAKER_B, grinfo)
+    network.group_set(SPEAKER_A, grinfo)
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    assert speakers[SPEAKER_A].group_members == [
+        speakers[SPEAKER_A].protocol_id,
+        speakers[SPEAKER_B].protocol_id,
+    ]
+    await provider.unload()
+
+
+async def test_grouping_waits_for_a_running_play(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    for protocol in (a, b):
+        protocol.client.delay = 0.01
+    async with b._transaction_lock:  # B is mid-transaction
+        task = asyncio.create_task(a.set_members(player_ids_to_add=[b.protocol_id]))
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        assert network.commands == []
+    await task
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    await provider.unload()

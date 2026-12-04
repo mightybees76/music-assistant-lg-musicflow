@@ -62,9 +62,9 @@ def test_non_mp3_flow_streams_fail_fast(url: str) -> None:
         classify_stream_url(url)
 
 
-def test_universal_group_streams_are_not_supported_yet() -> None:
-    with pytest.raises(UnsupportedStreamFormatError, match="Universal Group"):
-        classify_stream_url(f"{BASE}/ugp/ugp_group1.mp3")
+def test_universal_group_streams_are_live() -> None:
+    url = f"{BASE}/ugp/ugp_group1.mp3?player_id=pl123"
+    assert classify_stream_url(url) is StreamKind.LIVE
 
 
 def test_non_mp3_live_streams_fail_fast() -> None:

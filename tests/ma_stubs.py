@@ -45,10 +45,12 @@ class PlayerFeature(StrEnum):
     PAUSE = "pause"
     ENQUEUE = "enqueue"
     PLAY_MEDIA = "play_media"
+    SET_MEMBERS = "set_members"
 
 
 class PlayerType(StrEnum):
     PLAYER = "player"
+    GROUP = "group"
 
 
 class ProtocolRole(StrEnum):
@@ -211,6 +213,46 @@ class PlayerProtocol:
     @property
     def protocol_id(self) -> str:
         return self._protocol_id
+
+    @property
+    def provider_id(self) -> str:
+        return self._provider.instance_id
+
+    @property
+    def type(self) -> PlayerType:
+        return self._attr_type
+
+    @property
+    def group_members(self) -> list[str]:
+        return []
+
+    @property
+    def can_group_with(self) -> set[str]:
+        return set()
+
+    @property
+    def prefer_native_grouping(self) -> bool:
+        return False
+
+    @property
+    def synced_to(self) -> str | None:
+        # the default implementation of the real base class
+        if self.type == PlayerType.GROUP:
+            return None
+        for protocol in self.mass.players.iter_protocols(self.provider_id):
+            if protocol.type == PlayerType.GROUP or not protocol.available:
+                continue
+            if self.protocol_id in protocol.group_members and protocol is not self:
+                return protocol.protocol_id
+        return None
+
+    async def ungroup(self) -> None:
+        # the default implementation of the real base class
+        if self.synced_to:
+            if leader := self._provider.get_protocol(self.synced_to):
+                await leader.set_members(player_ids_to_remove=[self.protocol_id])
+        elif self.group_members:
+            await self.set_members(player_ids_to_remove=self.group_members)
 
     @property
     def provider(self) -> Any:

@@ -47,6 +47,8 @@ class SpeakerIdentity:
     model: str
     software_version: str | None = None
     uuid: str | None = None
+    # the Bluetooth MAC: a group definition names its master by it
+    bt_mac: str | None = None
 
     @property
     def protocol_id(self) -> str:
@@ -81,4 +83,5 @@ def parse_identity(host: str, product_info: dict[str, Any]) -> SpeakerIdentity |
         model=model,
         software_version=_text(details.get("bever")),
         uuid=_text(details.get("uuid"), product_info.get("uuid")),
+        bt_mac=normalize_mac(details.get("btmac") or product_info.get("btmac")),
     )

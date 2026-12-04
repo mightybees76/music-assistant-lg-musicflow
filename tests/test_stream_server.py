@@ -361,13 +361,24 @@ async def test_releasing_a_live_object_closes_its_upstream() -> None:
         await manager.async_stop()
 
 
-async def test_universal_group_streams_fail_before_contacting_upstream() -> None:
-    session = FakeSession({})
+async def test_universal_group_stream_answers_the_h5_startup_from_one_connection() -> None:
+    # each GET of a /ugp/ URL subscribes afresh at the live position: one may reach MA
+    url = f"{MA}/ugp/ugp_group1.mp3?player_id=pld16e4e2dec74"
+    data = pattern(LIVE_PROBE_CACHE_BYTES + 200_000, 6)
+    session = FakeSession({url: data})
     manager = await start(session)
     try:
-        with pytest.raises(UnsupportedStreamFormatError, match="Universal Group"):
-            await manager.async_prepare(f"{MA}/ugp/ugp_group1.mp3", allowed_host=HOST)
-        assert session.requests == []
+        prepared = await manager.async_prepare(url, allowed_host=HOST)
+        assert prepared.kind is StreamKind.LIVE
+        target = path_of(prepared.url)
+        for method, header in H5_PROBES:
+            headers = {"Range": header} if header else None
+            await request(manager.port, target, method=method, headers=headers)
+        _, _, body = await request(
+            manager.port, target, headers={"Range": "bytes=44-"}, read_body=300_000
+        )
+        assert body == data[44:300_044]
+        assert session.requests == [url]
     finally:
         await manager.async_stop()
 

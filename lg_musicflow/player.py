@@ -27,8 +27,10 @@ from .constants import (
     STATE_BUFFERING,
     STATE_PAUSED,
     STATE_PLAYING,
+    TOPOLOGY_REFRESH_POLLS,
 )
 from .exceptions import LGMusicFlowError
+from .grouping import Topology, parse_topology
 from .stream import LGMusicFlowStreamError, UnsupportedStreamFormatError
 
 if TYPE_CHECKING:
@@ -48,6 +50,7 @@ FEATURES = frozenset(
         PlayerFeature.PAUSE,
         PlayerFeature.VOLUME_SET,
         PlayerFeature.VOLUME_MUTE,
+        PlayerFeature.SET_MEMBERS,
     }
 )
 # The H5 only plays MP3 through the compatibility server; every quality level, live
@@ -122,8 +125,9 @@ class LGMusicFlowProtocol(PlayerProtocol):
         provider: LGMusicFlowProvider,
         identity: SpeakerIdentity,
         client: LGMusicFlowClient,
+        topology: Topology | None = None,
     ) -> None:
-        """Initialize the protocol from an identity read during discovery."""
+        """Initialize the protocol from an identity (and topology) read during discovery."""
         super().__init__(provider, identity.protocol_id)
         self.identity = identity
         self.host = identity.host
@@ -137,6 +141,9 @@ class LGMusicFlowProtocol(PlayerProtocol):
         self._unavailable_since: float | None = None
         # polling suspended (and the connection closed) while idle; see needs_poll
         self._idle_suspended = False
+        # the native LG group this speaker reports (PRODUCT_INFO groupid/spktype)
+        self.topology = topology or Topology()
+        self._polls_since_topology = 0
         self._attr_name = identity.name
         self._attr_supported_features = set(FEATURES)
         self._attr_device_info = build_device_info(identity)
@@ -188,6 +195,79 @@ class LGMusicFlowProtocol(PlayerProtocol):
     def poll_interval(self) -> int:
         """Poll often while reachable, back off while unreachable."""
         return POLL_INTERVAL if self._attr_available else POLL_INTERVAL_UNAVAILABLE
+
+    # -------------------------------------------------------------------- grouping
+
+    @property
+    def group_members(self) -> list[str]:
+        """
+        Return the leader and its slaves while this speaker leads a native LG group.
+
+        Slaves are the speakers of this provider that report this speaker's group id as
+        slaves. Empty when this speaker leads no group (Music Assistant's convention).
+        """
+        if not self.topology.master:
+            return []
+        slaves = [
+            protocol.protocol_id
+            for protocol in self._lg_provider.speakers
+            if protocol is not self
+            and protocol.topology.slave
+            and protocol.topology.group_id == self.topology.group_id
+        ]
+        return [self.protocol_id, *slaves] if slaves else []
+
+    @property
+    def can_group_with(self) -> set[str]:
+        """Every LG Music Flow speaker of this provider can join a native group."""
+        return {self._lg_provider.instance_id}
+
+    @property
+    def prefer_native_grouping(self) -> bool:
+        """Group with LG's own multiroom (in sync) before any audio protocol of the player."""
+        return True
+
+    async def set_members(
+        self,
+        player_ids_to_add: list[str] | None = None,
+        player_ids_to_remove: list[str] | None = None,
+    ) -> None:
+        """Form, change or dissolve the native LG group this speaker leads."""
+        await self._lg_provider.async_set_group_members(
+            self, player_ids_to_add or [], player_ids_to_remove or []
+        )
+
+    def set_topology(self, topology: Topology) -> bool:
+        """Store a topology read from the speaker; return whether it changed."""
+        if topology == self.topology:
+            return False
+        self.logger.debug("%s topology: %s", self.label, topology)
+        self.topology = topology
+        return True
+
+    async def async_read_topology(self) -> bool:
+        """Read the topology now (PRODUCT_INFO); return whether it changed."""
+        async with self._transaction_lock:
+            try:
+                info = await self.client.async_get_product_info()
+            except LGMusicFlowError as err:
+                self.logger.debug("Could not read the group of %s: %s", self.label, err)
+                return False
+            self._polls_since_topology = 0
+            return self.set_topology(parse_topology(info))
+
+    async def async_group_command(
+        self, command: Callable[..., Awaitable[None]], *args: Any
+    ) -> None:
+        """Run a grouping command inside the transaction lock (raises LGMusicFlowError)."""
+        async with self._transaction_lock:
+            self._resume_polling()
+            await command(*args)
+
+    async def async_release_stream(self) -> None:
+        """Release the stream object (a speaker joining a group as a slave)."""
+        async with self._transaction_lock:
+            await self._async_release_stream()
 
     @property
     def label(self) -> str:
@@ -261,7 +341,20 @@ class LGMusicFlowProtocol(PlayerProtocol):
             except LGMusicFlowError as err:
                 self._set_unavailable(err)
                 return
+            topology_changed = False
+            self._polls_since_topology += 1
+            if self._polls_since_topology >= TOPOLOGY_REFRESH_POLLS:
+                # follow groups formed or dissolved elsewhere (the LG app)
+                self._polls_since_topology = 0
+                try:
+                    info = await self.client.async_get_product_info()
+                except LGMusicFlowError as err:
+                    self.logger.debug("Could not read the group of %s: %s", self.label, err)
+                else:
+                    topology_changed = self.set_topology(parse_topology(info))
             self.apply_state(state)
+            if topology_changed:
+                self._lg_provider.publish_group_state()
             # decided inside the lock: a command waiting for it runs afterwards and resumes
             if (
                 self._lg_provider.pause_polling_when_idle

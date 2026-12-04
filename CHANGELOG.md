@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- **Native LG grouping** (`PlayerFeature.SET_MEMBERS`). Grouping LG speakers in Music
+  Assistant forms an LG multiroom group with the commands captured from the official app
+  and verified on two H5 units: `GROUP_SET` with the group definition to the slave(s)
+  first, then to the master; `GROUP_DESTROY` to every speaker to dissolve. The group is
+  read back from the speakers (`PRODUCT_INFO` `groupid`/`spktype`) and must match. Groups
+  formed elsewhere are followed (topology read every 12 polls, about a minute). A speaker
+  in another group leaves it first; a joining slave releases its own stream. Groups of
+  three or more use a slave list not yet seen from the app.
+- **Universal Group members**: `/ugp/` streams are served through the shared-connection
+  live path (each GET subscribes afresh at the live position).
+
 ## 0.4.0
 
 ### Added

@@ -12,12 +12,12 @@
 #   live stream are answered with 416 instead of hanging;
 # - upstream reads have a read timeout, request logs are DEBUG, oversized headers get 431;
 # - releasing an object also ends the HTTP connections that still serve it;
-# - live streams (Music Assistant /source/ streams such as Spotify Connect, and radio
-#   /single/ streams without a duration) are served from ONE upstream connection whose
-#   first bytes are cached to answer the speaker's startup probes, then handed to its
-#   playback request: every GET of a /source/ URL claims the live session again, so
-#   probes must not reach Music Assistant one by one;
-# - Universal Group (/ugp/) streams are rejected clearly; support is planned.
+# - live streams (Music Assistant /source/ streams such as Spotify Connect, /ugp/
+#   Universal Group streams, and radio /single/ streams without a duration) are served
+#   from ONE upstream connection whose first bytes are cached to answer the speaker's
+#   startup probes, then handed to its playback request: every GET of a /source/ URL
+#   claims the live session again, and every GET of a /ugp/ URL subscribes afresh at the
+#   live position, so probes must not reach Music Assistant one by one.
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ class StreamKind(StrEnum):
     FILE = "file"  # downloaded and cached completely
     ESTIMATED = "estimated"  # MA /single/ MP3 with a size estimated from its duration
     FLOW = "flow"  # MA queue Flow Mode stream (the proven /flow/ + /single/ split)
-    LIVE = "live"  # MA live source (Spotify Connect) or radio: one shared connection
+    LIVE = "live"  # MA live source, Universal Group or radio: one shared connection
 
 
 def finite_stream_url(url: str) -> str:
@@ -104,8 +104,7 @@ def classify_stream_url(url: str, duration: int = 0) -> StreamKind:
     :param url: The resolved Music Assistant (or other) HTTP(S) URL.
     :param duration: The known duration in seconds, 0 when unknown.
     :raises LGMusicFlowStreamError: The URL is not HTTP(S).
-    :raises UnsupportedStreamFormatError: A Flow or live stream is not MP3, or the URL is
-        a Universal Group stream, which is not supported yet.
+    :raises UnsupportedStreamFormatError: A Flow or live stream is not MP3.
     """
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -119,11 +118,10 @@ def classify_stream_url(url: str, duration: int = 0) -> StreamKind:
                 f"supports MP3 Flow streams (got {Path(path).suffix or 'no extension'})"
             )
         return StreamKind.FLOW
-    if path.startswith("/ugp/"):
-        raise UnsupportedStreamFormatError(
-            "Universal Group streams are not supported yet by the LG Music Flow provider"
-        )
-    if path.startswith("/source/") or (path.startswith("/single/") and duration <= 0):
+    if (
+        path.startswith(("/source/", "/ugp/"))
+        or (path.startswith("/single/") and duration <= 0)
+    ):
         # a live stream: no finite counterpart for the probes, and a download never ends
         if not is_mp3:
             raise UnsupportedStreamFormatError(

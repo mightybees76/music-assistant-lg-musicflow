@@ -45,5 +45,10 @@ POLL_INTERVAL: Final = 5
 POLL_INTERVAL_UNAVAILABLE: Final = 30
 IDENTITY_RETRY_INITIAL: Final = 15.0
 IDENTITY_RETRY_MAX: Final = 300.0
+# Read the group topology (PRODUCT_INFO) every this many polls, to follow groups formed or
+# dissolved elsewhere (the LG app); it is also read right after every grouping change.
+TOPOLOGY_REFRESH_POLLS: Final = 12
+# Seconds to let the speakers settle after GROUP_SET/GROUP_DESTROY before reading back.
+GROUP_SETTLE_DELAY: Final = 1.5
 # Seconds after registering a speaker before checking that Music Assistant attached it.
 ATTACH_CHECK_DELAY: Final = 10.0

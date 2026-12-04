@@ -4,7 +4,7 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.4.0).** Targets the Music Assistant DEV server
+> **Status: alpha (v0.5.0).** Targets the Music Assistant DEV server
 > (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
 
 ## Acknowledgements
@@ -76,15 +76,27 @@ the next command from it. Music Flow speakers (H3, H4, H5, H7) do not need this 
   connection to the speaker's playback request. Audio runs a few seconds behind the Spotify
   app's own timeline.
 
+## Grouping
+
+**Native LG groups (in sync).** Group LG speakers in Music Assistant as you would any
+players. The provider forms an LG multiroom group with the commands of the official app
+(`GROUP_SET` to the members, then the leader; `GROUP_DESTROY` to dissolve), and LG keeps
+the speakers in sync: Music Assistant streams to the leader only. Groups made with the LG
+app are picked up within about a minute.
+
+**Universal Groups (not in sync).** An LG speaker, or a native LG group, can be a member of
+a Music Assistant Universal Group together with speakers of other brands. Every member
+plays the same audio but with its own delay: the H5 starts a few seconds after most other
+speakers, so use this between rooms rather than within one.
+
 ## Known limitations
 
-- **Universal Group players are not supported yet.** Playing to a Universal Group that
-  contains an LG speaker fails at once with "not supported yet".
 
-- **No synchronized grouping.** Two speakers in a Music Assistant group each receive their
-  own stream and will drift apart. Native LG master/slave grouping (`spktype` 1/2) is
-  future work: playback would go to the group master only, with slave relationships
-  published to Music Assistant.
+- **Native groups are plain multiroom groups**: every speaker plays the same audio. A
+  left/right stereo pair is not supported (the LG app's stereo setting has not been
+  captured). Volume stays per speaker.
+- Groups of three or more speakers use a group definition that has not been seen from the
+  LG app (only two-speaker groups were captured and tested).
 - **IPv4 addresses only**, no hostnames or IPv6: the stream server authorizes each speaker
   by its IPv4 address.
 - **No resume at an offset in a continuous stream.** A speaker reconnecting to a Flow or

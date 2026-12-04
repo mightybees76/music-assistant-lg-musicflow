@@ -65,6 +65,14 @@ provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO
    multi-track success until this passes.
 8. **Units check.** In the debug `PLAY_INFO` lines, confirm `position` counts seconds and
    that `vol` matches the speaker's volume scale (0-100 expected).
+8b. **Native group.** In Music Assistant, group Speaker B with Speaker A as leader. Expect `Native LG group of Speaker A: Speaker B`,
+   green LEDs, and one player showing both. Play a queue: audio from both
+   speakers, in sync, with one `Playing flow object` line (on the leader). Then ungroup
+   Speaker B: both LEDs return to normal and both play independently again. Also check
+   what Music Assistant shows when the group is formed from the LG app, if available.
+8c. **Universal Group.** Create a Universal Group with an LG speaker and a speaker of
+   another brand. Play to it: a `live` object on the LG speaker with exactly one
+   `Got GET request to /ugp/...`, audio on both (the LG a few seconds behind).
 9. **Spotify Connect.** In the Spotify app pick the speaker's "Music Assistant | ..."
    device. Expect `Playing live object ... on <player>`, then exactly ONE
    `Got GET request to /source/...` line from Music Assistant (the speaker's probes are

@@ -129,6 +129,41 @@ def make_provider(provider_setup_data: dict[str, Any] | None = None) -> Any:
     return LGMusicFlowProvider(mass, manifest, config)  # type: ignore[arg-type]
 
 
+class SpeakerNetwork:
+    """
+    The speakers' side of native grouping, as observed with the LG app and on hardware:
+    GROUP_SET makes the master (named in the definition) report spktype 1 and every other
+    receiver spktype 2, both with the group id; GROUP_DESTROY makes a speaker alone again.
+    """
+
+    def __init__(self) -> None:
+        self.topology: dict[str, tuple[int, int]] = {}
+        self.commands: list[tuple[str, str]] = []
+        self.grinfo: list[str] = []
+
+    def group_set(self, host: str, grinfo: str) -> None:
+        import re
+
+        self.commands.append(("GROUP_SET", host))
+        self.grinfo.append(grinfo)
+        group_match = re.search(r"<groupid>(\d+)</groupid>", grinfo)
+        master_match = re.search(r"<master><ipAddr>([^<]+)</ipAddr>", grinfo)
+        assert group_match is not None and master_match is not None
+        group_id = int(group_match.group(1))
+        master = master_match.group(1)
+        self.topology[host] = (group_id, 1 if host == master else 2)
+
+    def group_destroy(self, host: str) -> None:
+        self.commands.append(("GROUP_DESTROY", host))
+        self.topology[host] = (0, 0)
+
+    def product_info(self, host: str, info: dict[str, Any]) -> dict[str, Any]:
+        group_id, speaker_type = self.topology.get(host, (0, 0))
+        details = dict(info.get("info", {}))
+        details.update(groupid=group_id, spktype=speaker_type)
+        return {**info, "info": details}
+
+
 class RecordingClient:
     """A speaker client fake that records commands and can be slowed down."""
 
@@ -144,6 +179,24 @@ class RecordingClient:
         self.play_result: Any = None
         self.play_error: Exception | None = None
         self.closed = False
+        self.network: SpeakerNetwork | None = None
+        self.info: dict[str, Any] = {"modelname": "NP8540", "info": {}}
+
+    async def async_get_product_info(self) -> dict[str, Any]:
+        await self._step("product_info")
+        if self.network is not None:
+            return self.network.product_info(self.host, self.info)
+        return self.info
+
+    async def async_group_set(self, grinfo: str) -> None:
+        await self._step("group_set")
+        if self.network is not None:
+            self.network.group_set(self.host, grinfo)
+
+    async def async_group_destroy(self) -> None:
+        await self._step("group_destroy")
+        if self.network is not None:
+            self.network.group_destroy(self.host)
 
     async def _step(self, name: str) -> None:
         self.events.append(("start", name))

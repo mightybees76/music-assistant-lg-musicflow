@@ -250,12 +250,12 @@ async def test_spotify_connect_plays_as_a_live_stream() -> None:
     assert protocol.playback_state == PlaybackState.PLAYING
 
 
-async def test_universal_group_is_unplayable_for_now() -> None:
+async def test_universal_group_member_plays_the_group_stream() -> None:
     protocol, provider = make_protocol()
-    provider.mass.streams.url = "http://192.168.1.10:8097/ugp/ugp_group1.mp3"
-    with pytest.raises(UnplayableMediaError, match="Universal Group"):
-        await protocol.play_media(media())
-    assert provider.stream_manager.prepared == []
+    provider.mass.streams.url = "http://192.168.1.10:8097/ugp/ugp_g1.mp3?player_id=pl1"
+    await protocol.play_media(media())
+    assert provider.stream_manager.prepared == ["1"]
+    assert protocol.playback_state == PlaybackState.PLAYING
 
 
 async def test_stop_releases_the_stream_object() -> None:
