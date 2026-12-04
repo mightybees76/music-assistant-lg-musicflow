@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import pytest
@@ -172,3 +173,76 @@ async def test_unload_closes_everything(fake_client: type[FakeClient]) -> None:
     await provider.unload()
     assert all(protocol.client.closed for protocol in protocols)
     assert provider.mass.players.registered == {}
+
+
+async def _run_attach_checks(provider: Any) -> None:
+    await asyncio.gather(*provider._attach_checks)
+
+
+async def test_warns_when_ma_does_not_attach(
+    fake_client: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(provider_module, "ATTACH_CHECK_DELAY", 0.0)
+    caplog.set_level(logging.DEBUG)
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN]
+    provider.mass.players.attach = False  # the linked player is disabled
+    await provider.discover_players()
+    await _run_attach_checks(provider)
+    assert "did not attach it to a player" in caplog.text
+    assert "disabled" in caplog.text
+    assert KITCHEN in caplog.text
+    await provider.unload()
+
+
+async def test_no_warning_when_attached(
+    fake_client: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(provider_module, "ATTACH_CHECK_DELAY", 0.0)
+    caplog.set_level(logging.DEBUG)
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN, LOUNGE]
+    await provider.discover_players()
+    await _run_attach_checks(provider)
+    assert "did not attach" not in caplog.text
+    assert "is attached to player" in caplog.text
+    await provider.unload()
+
+
+async def test_enabling_the_player_registers_again_and_attaches(
+    fake_client: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(provider_module, "ATTACH_CHECK_DELAY", 0.0)
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN]
+    provider.mass.players.attach = False
+    await provider.discover_players()
+    await _run_attach_checks(provider)
+    # the user enables the player: Music Assistant runs the provider's discovery again
+    provider.mass.players.attach = True
+    caplog.set_level(logging.DEBUG)
+    await provider.discover_players()
+    await _run_attach_checks(provider)
+    protocol = provider._protocols_by_host[KITCHEN]
+    assert protocol.player is not None
+    assert provider.mass.players.register_calls == [protocol.protocol_id] * 2
+    assert "is attached to player" in caplog.text
+    await provider.unload()
+
+
+async def test_unload_cancels_pending_attach_checks(fake_client: type[FakeClient]) -> None:
+    provider = make_provider(setup_data())
+    provider.hosts = [KITCHEN]
+    await provider.discover_players()
+    tasks = set(provider._attach_checks)
+    assert tasks
+    await provider.unload()
+    await asyncio.sleep(0)
+    assert all(task.cancelled() for task in tasks)
+    assert not provider._attach_checks

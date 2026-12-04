@@ -184,6 +184,7 @@ class PlayerProtocol:
     _attr_current_media: PlayerMedia | None = None
     _attr_needs_poll = False
     _attr_poll_interval = 30
+    _attr_stops_on_pause = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -261,6 +262,10 @@ class PlayerProtocol:
     @property
     def device_info(self) -> DeviceInfo:
         return self._attr_device_info
+
+    @property
+    def stops_on_pause(self) -> bool:
+        return self._attr_stops_on_pause
 
     @property
     def needs_poll(self) -> bool:

@@ -50,18 +50,35 @@ class FakeConfig:
         return None
 
 
+class FakePlayer:
+    """The player a protocol is attached to."""
+
+    def __init__(self, protocol: Any) -> None:
+        self.player_id = "pl" + protocol.protocol_id[-6:]
+        self.name = "Kitchen Speaker"
+        self.attached_protocols = {protocol.protocol_id: protocol}
+
+    def update_state(self, force_update: bool = False, signal_event: bool = True) -> None:
+        return
+
+
 class FakePlayers:
     def __init__(self) -> None:
         self.registered: dict[str, Any] = {}
         self.register_calls: list[str] = []
         self.unattached_updates = 0
+        # False mimics Music Assistant keeping a protocol unattached (disabled player)
+        self.attach = True
 
     async def register(self, protocol: Any) -> None:
         self.register_calls.append(protocol.protocol_id)
-        self.registered[protocol.protocol_id] = protocol
+        if self.attach:
+            self.registered[protocol.protocol_id] = protocol
+            protocol.set_player(FakePlayer(protocol))
 
     async def unregister(self, protocol_id: str) -> None:
-        self.registered.pop(protocol_id, None)
+        if (protocol := self.registered.pop(protocol_id, None)) is not None:
+            protocol.set_player(None)
 
     def get_protocol(self, protocol_id: str) -> Any:
         return self.registered.get(protocol_id)

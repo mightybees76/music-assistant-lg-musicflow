@@ -9,7 +9,12 @@ from typing import Any
 
 import pytest
 from fakes import FakeStreamManager, RecordingClient, make_provider
-from music_assistant_models.enums import ContentType, IdentifierType, PlaybackState
+from music_assistant_models.enums import (
+    ContentType,
+    IdentifierType,
+    PlaybackState,
+    PlayerFeature,
+)
 from music_assistant_models.errors import PlayerCommandFailed, UnplayableMediaError
 from music_assistant_models.player import PlayerMedia
 
@@ -89,6 +94,23 @@ def test_protocol_identity_and_capabilities() -> None:
     assert protocol.playback_quality_codecs == {PlaybackQuality.COMPRESSED: ContentType.MP3}
     assert protocol.live_source_codecs == {PlaybackQuality.COMPRESSED: ContentType.MP3}
     assert protocol.needs_poll
+
+
+def test_pause_stops_instead() -> None:
+    """The H5 drops its connection on pause and can not resume the stream at that offset."""
+    protocol, _ = make_protocol()
+    assert protocol.stops_on_pause is True
+    # pause stays a supported command; Music Assistant turns it into a stop
+    assert PlayerFeature.PAUSE in protocol.supported_features
+
+
+def test_label_uses_the_player_name_once_attached() -> None:
+    from fakes import FakePlayer
+
+    protocol, _ = make_protocol()
+    assert protocol.label == "Kitchen"  # the speaker's own name
+    protocol.set_player(FakePlayer(protocol))
+    assert protocol.label == "Kitchen Speaker"  # the Music Assistant player name
 
 
 def test_no_deprecated_requires_flow_mode() -> None:
