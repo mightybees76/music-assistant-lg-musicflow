@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.4
+
+Hardware testing on two H5 units confirmed Flow Mode end to end: one `LOCAL_PLAY_URL` for a
+whole queue, track changes tracked by Music Assistant to within a second or two, position
+in seconds since the stream started, seeking, and two speakers streaming at once.
+
+### Changed
+
+- Pause now stops the speaker, and Music Assistant resumes by restarting the stream where
+  it was (`stops_on_pause`). The H5 closes its HTTP connection the moment it pauses and
+  can not resume a continuous stream at that offset: a real pause only worked after Music
+  Assistant gave up on the stream, and a short one could not have resumed at all.
+- Log messages and errors use the Music Assistant player name once the speaker is attached,
+  instead of the name the speaker reports.
+
+## 0.3.3
+
+### Added
+
+- A warning when a speaker was registered but Music Assistant did not attach it to a
+  player (checked 10 seconds after registering). Music Assistant does this silently when
+  the player the speaker links to, typically its DLNA or Chromecast player, is disabled.
+  The warning names the speaker and says to enable that player, or to switch off just its
+  DLNA/Chromecast output instead of disabling the whole player. A successful attach is
+  logged at debug level.
+
 ## 0.3.2
 
 Built against Music Assistant 2.11.0.dev2026120303 (Python 3.14) and the locally modified

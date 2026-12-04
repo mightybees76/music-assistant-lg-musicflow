@@ -4,7 +4,7 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.3.2).** Targets the Music Assistant DEV server
+> **Status: alpha (v0.3.4).** Targets the Music Assistant DEV server
 > (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
 
 ## Acknowledgements
@@ -46,8 +46,12 @@ Music Assistant queue
 2. Add the provider in Music Assistant and enter the speaker addresses, comma-separated
    (for example `192.168.1.20,192.168.1.21`), and the compatibility stream port (default
    `8193`; it must be free on the Music Assistant host).
-3. Each reachable speaker appears as a player. A speaker that is off is registered once it
-   answers (retried with back-off, up to every five minutes).
+3. Each reachable speaker appears as a player. If Music Assistant already discovered the
+   speaker over DLNA or Chromecast, the native protocol joins that player. Do not disable
+   that player: Music Assistant then keeps the native protocol out too (the provider logs a
+   warning saying so). To stop DLNA or Chromecast being used, switch off just that output in
+   the player's settings.
+4. A speaker that is off is registered once it answers (retried with back-off, up to every five minutes).
 
 To change the addresses later, run the provider's setup again (reconfigure).
 
@@ -55,7 +59,10 @@ To change the addresses later, run the provider's setup again (reconfigure).
 
 - Queue playback in Flow Mode, with track progress and transitions tracked by Music
   Assistant from the speaker's position report.
-- Play, pause, stop, volume (0-100) and mute.
+- Play, stop, seek, volume (0-100) and mute.
+- Pause, as Music Assistant's stop-and-resume: the queue shows as paused and resumes from
+  the same position a few seconds after you press play. The H5 drops its stream when it
+  pauses, so a true pause is not possible.
 - Finite media such as announcements and TTS files (downloaded and cached, up to 256 MiB).
 
 ## Known limitations
@@ -79,7 +86,8 @@ To change the addresses later, run the provider's setup again (reconfigure).
   Satisfiable` and playback must be restarted from Music Assistant. Range requests starting
   more than 1 MiB into a continuous stream are refused the same way, apart from the exact
   128-byte ID3v1 tail probe.
-- Seeking within a track is not supported.
+- Pausing with the LG app or the speaker's own button leaves Music Assistant with a
+  dropped stream; it stops the queue, and playback has to be resumed from Music Assistant.
 - Removing an address from the setup does not remove its player; remove it in Music
   Assistant's player settings.
 
