@@ -11,6 +11,10 @@
     "pause_polling_when_idle": {
       "label": "Pause polling when idle (soundbars)",
       "description": "LG soundbars stay awake while they are polled. Turn this on to stop polling and close the connection while a speaker is idle, so it can go to standby; changes made with the LG app or remote then show only after the next command from Music Assistant. Not needed for Music Flow speakers (H3, H4, H5, H7)."
+    },
+    "equalise_group_volume": {
+      "label": "Equalise volumes when a group forms",
+      "description": "When LG speakers form a native group, set every speaker in it to the lowest of their volumes, so the group starts evenly balanced (Spotify Connect and the group volume then move them together). Leave off if your speakers' volumes differ on purpose, for example in different rooms."
     }
   },
   "manifest": {

@@ -4,7 +4,7 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.5.0).** Targets the Music Assistant DEV server
+> **Status: alpha (v0.5.1).** Targets the Music Assistant DEV server
 > (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
 
 ## Acknowledgements
@@ -82,7 +82,14 @@ the next command from it. Music Flow speakers (H3, H4, H5, H7) do not need this 
 players. The provider forms an LG multiroom group with the commands of the official app
 (`GROUP_SET` to the members, then the leader; `GROUP_DESTROY` to dissolve), and LG keeps
 the speakers in sync: Music Assistant streams to the leader only. Groups made with the LG
-app are picked up within about a minute.
+app are picked up within about a minute. Music Assistant cannot add a sync group to a
+Universal Group (its member list leaves out group players).
+
+Music Assistant's group volume keeps the speakers' balance: each scales from its own level.
+Turn on **Equalise volumes when a group forms** in the setup to set every speaker of a
+native group to the lowest of their volumes when the group forms or another speaker joins,
+so the group starts evenly balanced. It is off by default, because speakers in different
+rooms may be balanced on purpose.
 
 **Universal Groups (not in sync).** An LG speaker, or a native LG group, can be a member of
 a Music Assistant Universal Group together with speakers of other brands. Every member

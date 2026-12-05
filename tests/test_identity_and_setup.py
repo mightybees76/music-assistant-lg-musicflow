@@ -111,6 +111,7 @@ def test_setup_validate() -> None:
         "hosts": "192.168.1.20,192.168.1.21",
         "stream_port": 8193,
         "pause_polling_when_idle": False,
+        "equalise_group_volume": False,
     }
 
     _, errors = validate({"hosts": "speaker.local", "stream_port": 80})
@@ -126,8 +127,9 @@ def test_setup_entries_match_config_entry_fields() -> None:
     from lg_musicflow.setup_flow import ENTRIES
 
     keys = [entry.key for entry in ENTRIES]
-    assert keys == ["hosts", "stream_port", "pause_polling_when_idle"]
+    assert keys == ["hosts", "stream_port", "pause_polling_when_idle", "equalise_group_volume"]
     assert ENTRIES[2].default_value is False  # off by default: H5/H7 speakers do not need it
+    assert ENTRIES[3].default_value is False  # off by default: balance may be deliberate
     prefilled = [replace(entry, value="x") for entry in ENTRIES]
     assert all(entry.value == "x" for entry in prefilled)
     assert ENTRIES[0].default_value == ""
@@ -141,6 +143,11 @@ def test_setup_keeps_the_idle_option() -> None:
     )
     assert errors == {}
     assert values["pause_polling_when_idle"] is True
+    assert values["equalise_group_volume"] is False
+    values, _ = validate(
+        {"hosts": "192.168.1.20", "stream_port": 8193, "equalise_group_volume": True}
+    )
+    assert values["equalise_group_volume"] is True
 
 
 def test_run_setup_loops_until_valid() -> None:
@@ -175,4 +182,5 @@ def test_run_setup_loops_until_valid() -> None:
         "hosts": "192.168.1.20,192.168.1.21",
         "stream_port": 8193,
         "pause_polling_when_idle": False,
+        "equalise_group_volume": False,
     }

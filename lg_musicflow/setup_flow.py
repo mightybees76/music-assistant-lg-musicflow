@@ -11,9 +11,11 @@ from music_assistant_models.enums import ConfigEntryType
 from music_assistant.models.setup_flow import SetupFlowError
 
 from .constants import (
+    CONF_EQUALISE_GROUP_VOLUME,
     CONF_HOSTS,
     CONF_IDLE_STANDBY,
     CONF_STREAM_PORT,
+    DEFAULT_EQUALISE_GROUP_VOLUME,
     DEFAULT_HOSTS,
     DEFAULT_IDLE_STANDBY,
     DEFAULT_STREAM_PORT,
@@ -60,6 +62,19 @@ ENTRIES = (
         required=False,
         default_value=DEFAULT_IDLE_STANDBY,
     ),
+    ConfigEntry(
+        key=CONF_EQUALISE_GROUP_VOLUME,
+        type=ConfigEntryType.BOOLEAN,
+        label="Equalise volumes when a group forms",
+        description=(
+            "When LG speakers form a native group, set every speaker in it to the lowest of "
+            "their volumes, so the group starts evenly balanced (Spotify Connect and the group "
+            "volume then move them together). Leave off if your speakers' volumes differ on "
+            "purpose, for example in different rooms."
+        ),
+        required=False,
+        default_value=DEFAULT_EQUALISE_GROUP_VOLUME,
+    ),
 )
 
 
@@ -93,6 +108,7 @@ def validate(submitted: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Setup
         CONF_HOSTS: ",".join(hosts.hosts),
         CONF_STREAM_PORT: port,
         CONF_IDLE_STANDBY: submitted.get(CONF_IDLE_STANDBY) is True,
+        CONF_EQUALISE_GROUP_VOLUME: submitted.get(CONF_EQUALISE_GROUP_VOLUME) is True,
     }
     return values, errors
 

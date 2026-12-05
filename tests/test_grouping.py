@@ -286,3 +286,115 @@ async def test_grouping_waits_for_a_running_play(network: SpeakerNetwork) -> Non
     await task
     assert a.group_members == [a.protocol_id, b.protocol_id]
     await provider.unload()
+
+
+def _volumes(speakers: dict[str, Any], levels: dict[str, int]) -> None:
+    for host, level in levels.items():
+        speakers[host]._attr_volume_level = level
+        speakers[host].client.state["settings"]["vol"] = level
+
+
+def _volume_commands(speakers: dict[str, Any]) -> dict[str, int]:
+    return {
+        host: protocol.client.state["settings"]["vol"]
+        for host, protocol in speakers.items()
+        if ("start", "volume") in protocol.client.events
+    }
+
+
+async def test_volumes_are_left_alone_by_default(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    assert provider.equalise_group_volume is False
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 25})
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert _volume_commands(speakers) == {}
+    assert (a.volume_level, b.volume_level) == (40, 25)
+    await provider.unload()
+
+
+async def test_forming_a_group_sets_the_lowest_volume(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 25})
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    # only the louder speaker is changed, and never upwards
+    assert _volume_commands(speakers) == {SPEAKER_A: 25}
+    assert (a.volume_level, b.volume_level) == (25, 25)
+    await provider.unload()
+
+
+async def test_the_leader_can_be_the_quietest(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 12, SPEAKER_B: 30})
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert _volume_commands(speakers) == {SPEAKER_B: 12}
+    await provider.unload()
+
+
+async def test_a_joining_speaker_equalises_the_whole_group(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B, SPEAKER_C])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 30, SPEAKER_B: 30, SPEAKER_C: 18})
+    a, b, c = speakers[SPEAKER_A], speakers[SPEAKER_B], speakers[SPEAKER_C]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    await a.set_members(player_ids_to_add=[c.protocol_id])
+    assert (a.volume_level, b.volume_level, c.volume_level) == (18, 18, 18)
+    await provider.unload()
+
+
+async def test_leaving_does_not_change_volumes(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 25})
+    await a.set_members(player_ids_to_remove=[b.protocol_id])
+    assert _volume_commands(speakers) == {}
+    await provider.unload()
+
+
+async def test_a_speaker_leaving_a_larger_group_changes_no_volumes(
+    network: SpeakerNetwork,
+) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B, SPEAKER_C])
+    a, b, c = speakers[SPEAKER_A], speakers[SPEAKER_B], speakers[SPEAKER_C]
+    await a.set_members(player_ids_to_add=[b.protocol_id, c.protocol_id])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 10, SPEAKER_C: 25})
+    await a.set_members(player_ids_to_remove=[b.protocol_id])
+    assert _volume_commands(speakers) == {}
+    assert (a.volume_level, c.volume_level) == (40, 25)
+    await provider.unload()
+
+
+async def test_unknown_volumes_are_not_equalised(network: SpeakerNetwork) -> None:
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    a._attr_volume_level = None
+    b._attr_volume_level = None
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert _volume_commands(speakers) == {}
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    await provider.unload()
+
+
+async def test_a_failed_volume_does_not_undo_the_group(network: SpeakerNetwork) -> None:
+    from lg_musicflow.exceptions import LGMusicFlowError
+
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 25})
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+
+    async def fail(volume: int) -> None:
+        raise LGMusicFlowError("timed out")
+
+    a.client.async_set_volume = fail
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    await provider.unload()

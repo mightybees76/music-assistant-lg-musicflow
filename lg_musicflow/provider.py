@@ -13,9 +13,11 @@ from music_assistant.models.player_provider import PlayerProvider
 from .client import LGMusicFlowClient
 from .constants import (
     ATTACH_CHECK_DELAY,
+    CONF_EQUALISE_GROUP_VOLUME,
     CONF_HOSTS,
     CONF_IDLE_STANDBY,
     CONF_STREAM_PORT,
+    DEFAULT_EQUALISE_GROUP_VOLUME,
     DEFAULT_HOSTS,
     DEFAULT_IDLE_STANDBY,
     DEFAULT_STREAM_PORT,
@@ -53,6 +55,7 @@ class LGMusicFlowProvider(PlayerProvider):
         self.stream_manager: LGMusicFlowStreamManager | None = None
         self.hosts: list[str] = []
         self.pause_polling_when_idle = DEFAULT_IDLE_STANDBY
+        self.equalise_group_volume = DEFAULT_EQUALISE_GROUP_VOLUME
         # protocol objects by speaker address; kept while the provider is loaded so a
         # protocol that is detached (player disabled) can be registered again
         self._protocols_by_host: dict[str, LGMusicFlowProtocol] = {}
@@ -88,6 +91,9 @@ class LGMusicFlowProvider(PlayerProvider):
         )
         if self.pause_polling_when_idle:
             self.logger.info("Polling pauses while a speaker is idle (soundbar option)")
+        self.equalise_group_volume = (
+            self.get_setup_value(CONF_EQUALISE_GROUP_VOLUME, DEFAULT_EQUALISE_GROUP_VOLUME) is True
+        )
         if not self.hosts:
             self.logger.warning("No LG Music Flow speaker addresses are configured")
         self.stream_manager = LGMusicFlowStreamManager(port=port, session=self.mass.http_session)
@@ -334,6 +340,30 @@ class LGMusicFlowProvider(PlayerProvider):
                     f"The speakers did not report the requested group for {leader.label} "
                     f"(leader {leader.topology}, members {sorted(reported)})"
                 )
+            joined = [protocol for protocol in new if protocol not in current]
+            if self.equalise_group_volume and joined:
+                await self._async_equalise_volume([leader, *new])
+
+    async def _async_equalise_volume(self, protocols: list[LGMusicFlowProtocol]) -> None:
+        """Set every speaker of a group that just formed or grew to the lowest volume."""
+        levels = [p.volume_level for p in protocols if p.volume_level is not None]
+        if not levels:
+            self.logger.debug("Group volumes are not known yet; not equalised")
+            return
+        lowest = min(levels)
+        self.logger.info(
+            "Equalising the volume of %s to %s (the lowest)",
+            ", ".join(protocol.label for protocol in protocols),
+            lowest,
+        )
+        for protocol in protocols:
+            if protocol.volume_level == lowest:
+                continue
+            try:
+                await protocol.volume_set(lowest)
+            except PlayerCommandFailed as err:
+                # the group itself is formed: a volume that could not be set is not fatal
+                self.logger.warning("Could not set the volume of %s: %s", protocol.label, err)
 
     async def _async_read_topologies(self, protocols: list[LGMusicFlowProtocol]) -> None:
         for protocol in protocols:

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.1
+
+Hardware testing confirmed native LG groups (the leader passes the stream on to its
+members; forming, dissolving and changing the leader all read back correctly) and
+Universal Groups (one group-stream request per speaker, the LG about 3 seconds behind other
+brands, members joining and leaving mid-play).
+
+### Added
+
+- Setup option **Equalise volumes when a group forms**, off by default. When speakers form
+  a native LG group, or another speaker joins one, every speaker in it is set to the lowest
+  of their volumes. Music Assistant's group volume (and Spotify Connect's slider) keeps the
+  speakers' balance, so a group that starts even stays even. A speaker leaving changes no
+  volumes, and a volume that cannot be set does not undo the group.
+
+### Notes
+
+- Members of a native group report themselves idle, but Music Assistant already shows the
+  leader's playback state, position and track on synced members, so the provider does not
+  mirror them itself.
+
 ## 0.5.0
 
 ### Added

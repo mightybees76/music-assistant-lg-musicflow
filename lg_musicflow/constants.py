@@ -32,6 +32,7 @@ NATIVE_VOLUME_MAX: Final = 100
 CONF_HOSTS: Final = "hosts"
 CONF_STREAM_PORT: Final = "stream_port"
 CONF_IDLE_STANDBY: Final = "pause_polling_when_idle"
+CONF_EQUALISE_GROUP_VOLUME: Final = "equalise_group_volume"
 
 # Public defaults. The host list is deliberately empty.
 DEFAULT_HOSTS: Final = ""
@@ -39,6 +40,8 @@ DEFAULT_STREAM_PORT: Final = 8193
 # LG soundbars treat any incoming connection as activity and stay awake. Off by default:
 # Music Flow speakers (H3/H4/H5/H7) are not affected and keep their state current.
 DEFAULT_IDLE_STANDBY: Final = False
+# Off by default: speakers in different rooms may be balanced on purpose.
+DEFAULT_EQUALISE_GROUP_VOLUME: Final = False
 
 # Polling and identity retry.
 POLL_INTERVAL: Final = 5

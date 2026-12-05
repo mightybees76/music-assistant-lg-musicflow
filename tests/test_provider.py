@@ -98,6 +98,28 @@ async def test_idle_option_is_read() -> None:
     finally:
         module.LGMusicFlowStreamManager = original  # type: ignore[misc]
     assert provider.pause_polling_when_idle is True
+    assert provider.equalise_group_volume is False
+
+
+async def test_equalise_option_is_read() -> None:
+    provider = make_provider({**setup_data(), "equalise_group_volume": True})
+    provider.hosts, _ = provider._read_settings()
+    from lg_musicflow import provider as module
+
+    class NoServer:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        async def async_start(self) -> None:
+            return
+
+    original = module.LGMusicFlowStreamManager
+    module.LGMusicFlowStreamManager = NoServer  # type: ignore[misc,assignment]
+    try:
+        await provider.handle_async_init()
+    finally:
+        module.LGMusicFlowStreamManager = original  # type: ignore[misc]
+    assert provider.equalise_group_volume is True
 
 
 def test_no_default_speakers() -> None:
