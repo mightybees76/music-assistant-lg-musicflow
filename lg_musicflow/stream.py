@@ -12,8 +12,8 @@
 #   live stream are answered with 416 instead of hanging;
 # - upstream reads have a read timeout, request logs are DEBUG, oversized headers get 431;
 # - releasing an object also ends the HTTP connections that still serve it;
-# - connections are accepted by the manager's own task instead of an asyncio Server,
-#   whose closing during an accept fails inside asyncio (seen on provider reloads);
+# - connections are accepted in an event-loop reader callback instead of an asyncio
+#   Server, whose closing during an accept fails inside asyncio (seen on reloads);
 # - live streams (Music Assistant /source/ streams such as Spotify Connect, /ugp/
 #   Universal Group streams, and radio /single/ streams without a duration) are served
 #   from ONE upstream connection whose first bytes are cached to answer the speaker's
@@ -289,9 +289,8 @@ class LGMusicFlowStreamManager:
         """Initialize the stream manager."""
         self.port = port
         self.server_uuid = str(uuid.uuid4())
-        # the listening socket and the task accepting on it (see async_start)
+        # the listening socket, accepted from a reader callback (see async_start)
         self._listen_socket: socket.socket | None = None
-        self._accept_task: asyncio.Task[None] | None = None
         self._connections: set[asyncio.Task[None]] = set()
         self._entries: dict[str, PreparedStream] = {}
         self._prepare_lock = asyncio.Lock()
@@ -310,12 +309,14 @@ class LGMusicFlowStreamManager:
         """
         Start the dedicated raw HTTP server once.
 
-        Connections are accepted by a task of this manager rather than by an asyncio
-        Server: closing an asyncio Server while a connection is being accepted fails inside
-        asyncio ("Error on transport creation for incoming connection"), which a speaker
-        reconnecting during a provider reload reliably triggered.
+        Connections are accepted in a reader callback of the event loop rather than by an
+        asyncio Server (whose closing during an accept fails inside asyncio, "Error on
+        transport creation for incoming connection", as a speaker reconnecting during a
+        provider reload triggered) or a cancellable loop.sock_accept (whose cancellation
+        during an accept fails the same way). Removing the reader also cancels a callback
+        that is already queued, so stopping leaves nothing in flight.
         """
-        if self._accept_task is not None:
+        if self._listen_socket is not None:
             return
         listen_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -332,23 +333,23 @@ class LGMusicFlowStreamManager:
             # an ephemeral port (tests): publish the one that was bound
             self.port = int(listen_socket.getsockname()[1])
         self._listen_socket = listen_socket
-        self._accept_task = asyncio.get_running_loop().create_task(
-            self._async_accept_loop(listen_socket), name="lg_musicflow_stream_accept"
+        asyncio.get_running_loop().add_reader(
+            listen_socket.fileno(), self._accept_connections, listen_socket
         )
         _LOGGER.info("LG Music Flow stream server listening on port %s", self.port)
 
-    async def _async_accept_loop(self, listen_socket: socket.socket) -> None:
-        """Accept speaker connections until stopped."""
+    def _accept_connections(self, listen_socket: socket.socket) -> None:
+        """Accept every connection that is waiting (reader callback, never blocks)."""
         loop = asyncio.get_running_loop()
         while True:
             try:
-                connection, _ = await loop.sock_accept(listen_socket)
+                connection, _ = listen_socket.accept()
+            except (BlockingIOError, InterruptedError):
+                return
             except OSError as err:
-                if listen_socket.fileno() == -1:
-                    return  # closed by async_stop
                 _LOGGER.debug("Accepting a stream connection failed: %s", err)
-                await asyncio.sleep(0.1)
-                continue
+                return
+            connection.setblocking(False)
             task = loop.create_task(self._async_serve_connection(connection))
             self._connections.add(task)
             task.add_done_callback(self._connections.discard)
@@ -367,13 +368,9 @@ class LGMusicFlowStreamManager:
 
     async def async_stop(self) -> None:
         """Stop accepting, end every connection and remove all cached media."""
-        accept_task, self._accept_task = self._accept_task, None
         listen_socket, self._listen_socket = self._listen_socket, None
-        if accept_task is not None:
-            accept_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await accept_task
         if listen_socket is not None:
+            asyncio.get_running_loop().remove_reader(listen_socket.fileno())
             # from here a reconnecting speaker is refused by the operating system
             listen_socket.close()
         connections = tuple(self._connections)

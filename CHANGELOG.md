@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+Prepared for the Music Assistant community catalog.
+
+### Added
+
+- CI (`.github/workflows/ci.yml`): the tests inside the official server images (nightly and
+  beta; stable 2.11 from its release), ruff lint and format, and the community catalog's
+  install-and-load checks.
+- Tests of the catalog's published limits on the manifest, its requirements and the icon.
+- An icon (`lg_musicflow/icon.svg`).
+- `RELEASING.md`: releases and admission to the community catalog.
+
+### Fixed
+
+- The stream server's accept loop from 0.5.2 traded asyncio's Server race for another one:
+  cancelling a pending `loop.sock_accept` while a speaker reconnects logs "invalid state"
+  (14 of 25 runs of the strengthened test). Connections are now accepted in an event-loop
+  reader callback, which removing the reader cancels cleanly (0 of 25 runs).
+
 ## 0.5.3
 
 Hardware logging confirmed that the H5 reports its volume only in `PRODUCT_INFO`

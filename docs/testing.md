@@ -2,36 +2,31 @@
 
 ## Automated tests
 
-The tests run in two modes:
+CI runs on every push and pull request (`.github/workflows/ci.yml`):
 
-- **Inside the Music Assistant DEV environment** (Python 3.14): against the real
-  `music_assistant` packages, including a test that boots a real server and loads this
-  provider (`tests/test_ma_load.py`).
-- **Anywhere else** (Python 3.12+): `tests/conftest.py` installs small stand-ins for the
-  Music Assistant classes (`tests/ma_stubs.py`, mirroring 2.11.0.dev2026120303) so the
-  provider's own logic is still tested. The real-server tests are skipped.
+- **Tests**: `pytest` inside the official server image of each channel the community
+  catalog checks (`ghcr.io/music-assistant/server:nightly` and `:beta`; add `2.11` once
+  stable 2.11 is out), against the real `music_assistant` packages. This includes
+  `tests/test_ma_load.py`, which boots a real server that loads the provider.
+- **Lint and format**: `ruff check` and `ruff format --diff` (the diff shows exactly what the
+  formatter would change).
+- **Community catalog checks**: the catalog's reusable workflow, which installs and loads
+  the `lg_musicflow` folder as a server does (the same checks every release gets).
+
+Outside the server image (Python 3.12+), `tests/conftest.py` installs small stand-ins for
+the Music Assistant classes (`tests/ma_stubs.py`, mirroring 2.11.0.dev2026120303), so the
+provider's own logic is still tested; the real-server tests are skipped.
 
 ### Running them in the DEV app container
-
-From the Advanced SSH & Web Terminal (protection mode off), with the repository checked out
-under `/config/music-assistant-lg-musicflow`:
 
 ```bash
 C=$(docker ps --format '{{.Names}}' | grep -i music | grep -i dev)
 docker exec "$C" rm -rf /tmp/lgmf
 docker cp /config/music-assistant-lg-musicflow "$C":/tmp/lgmf
 docker exec "$C" sh -c 'cd /tmp/lgmf \
-  && /app/venv/bin/python -m pip install -q pytest pytest-asyncio ruff \
-  && /app/venv/bin/python -m pytest -q \
-  && /app/venv/bin/python -m ruff check . \
-  && /app/venv/bin/python -m ruff format --check . \
-  && /app/venv/bin/python -m compileall -q lg_musicflow'
+  && /app/venv/bin/python -m pip install -q pytest pytest-asyncio \
+  && /app/venv/bin/python -m pytest -ra'
 ```
-
-If the venv has no `pip`, use `uv pip install --python /app/venv/bin/python ...` instead.
-`ruff format --check` lists files whose layout differs from ruff's formatter; run
-`ruff format .` to apply it and run the tests again. Packages installed this way disappear
-when the DEV app restarts.
 
 ## Hardware acceptance (DEV server)
 

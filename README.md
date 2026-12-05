@@ -4,8 +4,9 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.5.3).** Targets the Music Assistant DEV server
-> (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
+> **Status: alpha (v0.6.0).** Requires Music Assistant 2.11 or later (Python 3.14).
+> Developed and tested on hardware against the 2.11 nightly; CI also runs the tests in the
+> beta (and, from its release, stable 2.11) server images.
 
 ## Acknowledgements
 
@@ -39,6 +40,18 @@ Music Assistant queue / Spotify Connect / radio
   request keeps the continuous `/flow/` URL, so tracks follow each other without a new
   `LOCAL_PLAY_URL`.
 - Only MP3 is offered to Music Assistant.
+
+## Installation
+
+Once listed in the Music Assistant **community catalog**: an administrator enables the
+community catalog in the Marketplace of the server and installs **LG Music Flow** from
+it. Then add the provider as below.
+
+For development, a Music Assistant server in development mode (such as the Music
+Assistant DEV app) loads this repository's `lg_musicflow` folder directly.
+
+The Music Assistant project does not review, test or support community providers: for
+help, open an issue in this repository.
 
 ## Setup
 
@@ -128,6 +141,9 @@ speakers, so use this between rooms rather than within one.
 
 ## Development
 
-See [docs/testing.md](docs/testing.md). Licensed under the Apache License 2.0 (`LICENSE`);
+CI (`.github/workflows/ci.yml`) runs the tests inside the official Music Assistant server
+images, ruff, and the community catalog's own install-and-load checks. See
+[docs/testing.md](docs/testing.md) for hardware testing and [RELEASING.md](RELEASING.md)
+for releases and the catalog. Licensed under the Apache License 2.0 (`LICENSE`);
 adapted upstream code remains under its MIT licence (`LICENSES/`). Maintained by
 `mightybees76`.

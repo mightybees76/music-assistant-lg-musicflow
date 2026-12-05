@@ -414,11 +414,7 @@ async def test_prepare_releases_the_previous_object_of_the_speaker() -> None:
         await manager.async_stop()
 
 
-async def test_stopping_while_a_speaker_reconnects_raises_nothing() -> None:
-    """A provider reload stops the server while a speaker streams and reconnects."""
-    loop = asyncio.get_running_loop()
-    errors: list[dict[str, Any]] = []
-    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+async def _stop_during_reconnects(errors: list[dict[str, Any]]) -> int:
     session = FakeSession({FLOW_URL: pattern(10_000), SINGLE_URL: pattern(10)}, endless=True)
     manager = await start(session)
     port = manager.port
@@ -449,8 +445,19 @@ async def test_stopping_while_a_speaker_reconnects_raises_nothing() -> None:
     assert reader.at_eof()
     writer.close()
     await asyncio.sleep(0.05)
-    assert errors == [], errors
+    return port
+
+
+async def test_stopping_while_a_speaker_reconnects_raises_nothing() -> None:
+    """A provider reload stops the server while a speaker streams and reconnects."""
+    loop = asyncio.get_running_loop()
+    errors: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+    for _ in range(5):
+        port = await _stop_during_reconnects(errors)
+        assert errors == [], errors
     # the port is free again at once, as a provider reload needs
+    session = FakeSession({})
     again = LGMusicFlowStreamManager(port=port, session=session)  # type: ignore[arg-type]
     await again.async_start()
     await again.async_stop()
