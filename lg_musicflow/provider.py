@@ -109,9 +109,7 @@ class LGMusicFlowProvider(PlayerProvider):
                 return_exceptions=True,
             )
         for host, result in zip(self.hosts, results, strict=True):
-            if isinstance(result, BaseException) and not isinstance(
-                result, asyncio.CancelledError
-            ):
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
                 self.logger.error(
                     "Unexpected error setting up LG Music Flow %s",
                     host,
@@ -221,9 +219,7 @@ class LGMusicFlowProvider(PlayerProvider):
     def _defer(self, host: str) -> None:
         """Schedule another identity attempt for a speaker, backing off."""
         _, previous = self._pending.get(host, (0.0, 0.0))
-        delay = (
-            IDENTITY_RETRY_INITIAL if previous == 0.0 else min(previous * 2, IDENTITY_RETRY_MAX)
-        )
+        delay = IDENTITY_RETRY_INITIAL if previous == 0.0 else min(previous * 2, IDENTITY_RETRY_MAX)
         self._pending[host] = (time.monotonic() + delay, delay)
 
     def _ensure_retry_task(self) -> None:

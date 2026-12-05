@@ -120,10 +120,7 @@ def classify_stream_url(url: str, duration: int = 0) -> StreamKind:
                 f"supports MP3 Flow streams (got {Path(path).suffix or 'no extension'})"
             )
         return StreamKind.FLOW
-    if (
-        path.startswith(("/source/", "/ugp/"))
-        or (path.startswith("/single/") and duration <= 0)
-    ):
+    if path.startswith(("/source/", "/ugp/")) or (path.startswith("/single/") and duration <= 0):
         # a live stream: no finite counterpart for the probes, and a download never ends
         if not is_mp3:
             raise UnsupportedStreamFormatError(

@@ -250,9 +250,10 @@ class LGMusicFlowProtocol(PlayerProtocol):
         self.logger.debug("LG Music Flow %s PRODUCT_INFO: %s", self.host, product_info)
         info = product_info.get("info")
         details = info if isinstance(info, dict) else {}
-        if not self._settings_report_volume and (
-            volume := native_to_volume(details.get("vol"))
-        ) is not None:
+        if (
+            not self._settings_report_volume
+            and (volume := native_to_volume(details.get("vol"))) is not None
+        ):
             self._attr_volume_level = volume
         return self.set_topology(parse_topology(product_info))
 
@@ -526,9 +527,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
         self._attr_volume_muted = muted
         self.update_state()
 
-    async def _async_command(
-        self, command: Callable[..., Awaitable[None]], *args: Any
-    ) -> None:
+    async def _async_command(self, command: Callable[..., Awaitable[None]], *args: Any) -> None:
         """Run one client command inside the transaction lock."""
         async with self._transaction_lock:
             self._resume_polling()
