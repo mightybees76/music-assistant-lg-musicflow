@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # The provider's own tests, inside the official server image of each channel the
+    # community catalog checks releases on: the real server, Python and packages.
+    name: Tests (${{ matrix.channel }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # add "2.11" once stable 2.11 is released (16 December 2026)
+        channel: [nightly, beta]
+    container:
+      image: ghcr.io/music-assistant/server:${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the test tools
+        run: |
+          # the server's venv may have no pip of its own: try uv, then ensurepip
+          /app/venv/bin/python -m pip install --quiet pytest pytest-asyncio \
+            || uv pip install --python /app/venv/bin/python pytest pytest-asyncio \
+            || (/app/venv/bin/python -m ensurepip \
+                && /app/venv/bin/python -m pip install --quiet pytest pytest-asyncio)
+      - name: Run the tests
+        run: /app/venv/bin/python -m pytest -ra
+
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Ruff lint
+        run: uvx ruff check --output-format=full .
+      - name: Ruff format
+        # --diff prints exactly what the formatter would change
+        run: uvx ruff format --diff .
+
+  catalog:
+    # The checks the community catalog runs on every release: install and load.
+    name: Community catalog checks
+    uses: music-assistant/community-catalog/.github/workflows/check-provider.yml@main
+    with:
+      folder: lg_musicflow
