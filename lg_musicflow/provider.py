@@ -66,6 +66,8 @@ class LGMusicFlowProvider(PlayerProvider):
         self._attach_checks: set[asyncio.Task[None]] = set()
         # one grouping change at a time, across all speakers
         self._group_lock = asyncio.Lock()
+        # native groups (leader, members) whose volumes were equalised since they formed
+        self._equalised: set[tuple[str, frozenset[str]]] = set()
 
     def _read_settings(self) -> tuple[list[str], int]:
         """Read the (decrypted) setup values."""
@@ -346,14 +348,49 @@ class LGMusicFlowProvider(PlayerProvider):
                 )
             joined = [protocol for protocol in new if protocol not in current]
             if self.equalise_group_volume and joined:
-                await self._async_equalise_volume([leader, *new])
+                if await self._async_equalise_volume([leader, *new]):
+                    self._equalised.add(self._group_key(leader))
 
-    async def _async_equalise_volume(self, protocols: list[LGMusicFlowProtocol]) -> None:
-        """Set every speaker of a group that just formed or grew to the lowest volume."""
+    @staticmethod
+    def _group_key(leader: LGMusicFlowProtocol) -> tuple[str, frozenset[str]]:
+        return leader.protocol_id, frozenset(leader.group_members[1:])
+
+    def forget_equalised(self, protocol_id: str) -> None:
+        """Forget the equalising of every group a speaker whose group changed was part of."""
+        self._equalised = {
+            key for key in self._equalised if protocol_id != key[0] and protocol_id not in key[1]
+        }
+
+    async def async_equalise_before_play(self, leader: LGMusicFlowProtocol) -> None:
+        """
+        Equalise a native group at its first playback since the provider saw it form.
+
+        That covers a group that already existed when the provider started (LG groups
+        survive restarts) and one formed with the LG app, which Music Assistant never asks
+        the provider to form. Only once per group: pause and resume restart playback, and
+        a speaker adjusted during the session keeps its level until the group changes.
+        """
+        if not self.equalise_group_volume or not leader.group_members:
+            return
+        async with self._group_lock:
+            key = self._group_key(leader)
+            if not leader.group_members or key in self._equalised:
+                return
+            by_id = {protocol.protocol_id: protocol for protocol in self.speakers}
+            members = [by_id[pid] for pid in leader.group_members[1:] if pid in by_id]
+            if await self._async_equalise_volume([leader, *members]):
+                self._equalised.add(key)
+
+    async def _async_equalise_volume(self, protocols: list[LGMusicFlowProtocol]) -> bool:
+        """
+        Set every speaker of a group to the lowest of their volumes.
+
+        Returns False when no volume is known yet (so it is tried again later).
+        """
         levels = [p.volume_level for p in protocols if p.volume_level is not None]
         if not levels:
             self.logger.debug("Group volumes are not known yet; not equalised")
-            return
+            return False
         lowest = min(levels)
         self.logger.info(
             "Equalising the volume of %s to %s (the lowest)",
@@ -368,6 +405,7 @@ class LGMusicFlowProvider(PlayerProvider):
             except PlayerCommandFailed as err:
                 # the group itself is formed: a volume that could not be set is not fatal
                 self.logger.warning("Could not set the volume of %s: %s", protocol.label, err)
+        return True
 
     async def _async_read_topologies(self, protocols: list[LGMusicFlowProtocol]) -> None:
         for protocol in protocols:

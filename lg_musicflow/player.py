@@ -262,6 +262,8 @@ class LGMusicFlowProtocol(PlayerProtocol):
             return False
         self.logger.debug("%s topology: %s", self.label, topology)
         self.topology = topology
+        # its group changed: equalise that group again at its next playback
+        self._lg_provider.forget_equalised(self.protocol_id)
         return True
 
     async def async_read_topology(self) -> bool:
@@ -432,6 +434,9 @@ class LGMusicFlowProtocol(PlayerProtocol):
         manager = self._lg_provider.stream_manager
         if manager is None:
             raise PlayerCommandFailed("LG Music Flow stream server is not running")
+        # before taking this speaker's lock: equalising sets the volume of every speaker of
+        # the group, this one included
+        await self._lg_provider.async_equalise_before_play(self)
         async with self._transaction_lock:
             self._resume_polling()
             url = await self.mass.streams.resolve_stream_url(self.protocol_id, media)

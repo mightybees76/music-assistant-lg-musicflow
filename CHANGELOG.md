@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.3
+
+Hardware logging confirmed that the H5 reports its volume only in `PRODUCT_INFO`
+(`info.vol`); its `SETTING_INFO` reply carries no volume, so the 0.5.2 fallback is what
+makes the volume known.
+
+### Changed
+
+- **Equalise volumes when a group forms** now acts once per native group: when Music
+  Assistant forms it, or at its first playback since the provider saw it. LG groups
+  survive restarts and can be formed with the LG app, and then Music Assistant never asks
+  the provider to form them: playing to the leader (from Spotify Connect, for example)
+  equalised nothing. Pause and resume, which restart playback, do not equalise again, so
+  a speaker adjusted during a session keeps its level until the group changes (or the
+  provider restarts).
+
 ## 0.5.2
 
 ### Fixed

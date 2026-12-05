@@ -67,10 +67,11 @@ ENTRIES = (
         type=ConfigEntryType.BOOLEAN,
         label="Equalise volumes when a group forms",
         description=(
-            "When LG speakers form a native group, set every speaker in it to the lowest of "
-            "their volumes, so the group starts evenly balanced (Spotify Connect and the group "
-            "volume then move them together). Leave off if your speakers' volumes differ on "
-            "purpose, for example in different rooms."
+            "Set every speaker of a native LG group to the lowest of their volumes, once per "
+            "group: when it forms, or at its first playback since the provider saw it. The "
+            "group volume (and Spotify Connect) then move them together, and a speaker you "
+            "adjust keeps its level until the group changes. Leave off if your speakers' "
+            "volumes differ on purpose, for example in different rooms."
         ),
         required=False,
         default_value=DEFAULT_EQUALISE_GROUP_VOLUME,

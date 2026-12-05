@@ -460,3 +460,125 @@ async def test_equalise_right_after_a_restart(network: SpeakerNetwork) -> None:
     await a.set_members(player_ids_to_add=[b.protocol_id])
     assert (a.volume_level, b.volume_level) == (25, 25)
     await provider.unload()
+
+
+def _media() -> Any:
+    from music_assistant_models.player import PlayerMedia
+
+    return PlayerMedia(uri="spotify-connect", title="Track", artist="Artist", duration=0)
+
+
+async def _existing_group_provider(
+    network: SpeakerNetwork, volumes: dict[str, int]
+) -> tuple[Any, Any, Any]:
+    """Speakers that are already grouped (LEDs green) when the provider starts."""
+    from fakes import FakeStreamManager
+
+    grinfo = build_grinfo(SPEAKER_A, "A", "AA:BB", [GroupSlave(SPEAKER_B, "NP8540")])
+    network.group_set(SPEAKER_B, grinfo)
+    network.group_set(SPEAKER_A, grinfo)
+    FakeClient.speaker_info = _info_with_volume(volumes)
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    provider.stream_manager = FakeStreamManager()
+    provider.mass.streams.url = "http://192.168.1.10:8097/source/s/spotify/p.mp3"
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    for protocol in (a, b):
+        protocol.client.state["settings"] = {}  # the H5's settings carry no volume
+    return provider, a, b
+
+
+async def test_existing_group_is_equalised_at_its_first_play(network: SpeakerNetwork) -> None:
+    """The hardware case: grouped since before the restart, then Spotify on the leader."""
+    provider, a, b = await _existing_group_provider(network, {SPEAKER_A: 40, SPEAKER_B: 25})
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    await a.play_media(_media())
+    assert (a.volume_level, b.volume_level) == (25, 25)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_equalised_once_so_adjustments_survive_pause_and_resume(
+    network: SpeakerNetwork,
+) -> None:
+    provider, a, b = await _existing_group_provider(network, {SPEAKER_A: 40, SPEAKER_B: 25})
+    await a.play_media(_media())
+    await b.volume_set(35)  # the listener raises one speaker during the session
+    await a.stop()  # pause = stop ...
+    await a.play_media(_media())  # ... and resume = play again
+    assert (a.volume_level, b.volume_level) == (25, 35)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_group_formed_in_music_assistant_is_not_equalised_twice(
+    network: SpeakerNetwork,
+) -> None:
+    from fakes import FakeStreamManager
+
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    provider.stream_manager = FakeStreamManager()
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    _volumes(speakers, {SPEAKER_A: 40, SPEAKER_B: 25})
+    await a.set_members(player_ids_to_add=[b.protocol_id])  # equalised here
+    await b.volume_set(30)
+    await a.play_media(_media())  # the first play of the same group: not again
+    assert (a.volume_level, b.volume_level) == (25, 30)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_a_changed_group_is_equalised_again(network: SpeakerNetwork) -> None:
+    provider, a, b = await _existing_group_provider(network, {SPEAKER_A: 40, SPEAKER_B: 25})
+    await a.play_media(_media())
+    await b.volume_set(35)
+    # dissolved and formed again with the LG app, picked up by the group check
+    network.group_destroy(SPEAKER_A)
+    network.group_destroy(SPEAKER_B)
+    for protocol in (a, b):
+        await protocol.async_read_topology()
+    grinfo = build_grinfo(SPEAKER_A, "A", "AA:BB", [GroupSlave(SPEAKER_B, "NP8540")])
+    network.group_set(SPEAKER_B, grinfo)
+    network.group_set(SPEAKER_A, grinfo)
+    for protocol in (a, b):
+        await protocol.async_read_topology()
+    await a.play_media(_media())
+    assert (a.volume_level, b.volume_level) == (25, 25)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_no_equalising_at_play_when_the_option_is_off(network: SpeakerNetwork) -> None:
+    provider, a, b = await _existing_group_provider(network, {SPEAKER_A: 40, SPEAKER_B: 25})
+    provider.equalise_group_volume = False
+    await a.play_media(_media())
+    assert (a.volume_level, b.volume_level) == (40, 25)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_ungrouped_play_changes_no_volume(network: SpeakerNetwork) -> None:
+    from fakes import FakeStreamManager
+
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 40, SPEAKER_B: 25})
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    provider.stream_manager = FakeStreamManager()
+    await speakers[SPEAKER_A].play_media(_media())
+    assert speakers[SPEAKER_A].volume_level == 40
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_unknown_volumes_are_tried_again_at_the_next_play(network: SpeakerNetwork) -> None:
+    provider, a, b = await _existing_group_provider(network, {})
+    a._attr_volume_level = None
+    b._attr_volume_level = None
+    await a.play_media(_media())  # nothing known: not equalised, not marked done
+    a._attr_volume_level = 40
+    b._attr_volume_level = 25
+    await a.play_media(_media())
+    assert (a.volume_level, b.volume_level) == (25, 25)
+    provider.stream_manager = None
+    await provider.unload()
