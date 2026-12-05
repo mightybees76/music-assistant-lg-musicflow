@@ -1,6 +1,6 @@
 [project]
 name = "music-assistant-lg-musicflow"
-version = "0.5.1"
+version = "0.5.2"
 description = "LG Music Flow community player provider for Music Assistant"
 license = "Apache-2.0"
 license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]

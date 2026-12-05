@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.2
+
+### Fixed
+
+- Speaker volumes are known from the start. After a (re)start Music Assistant had no
+  volume for the H5s until it set one, so "Equalise volumes when a group forms" did
+  nothing on the first group of a session. The volume is now also read from
+  `PRODUCT_INFO` (`info.vol`, the fallback the working Home Assistant integration used)
+  whenever `SETTING_INFO_REQ` does not report it: at discovery, on the minute-by-minute
+  group check and right after a group forms.
+- No more "Error on transport creation for incoming connection" when the provider reloads
+  (for example after its setup is run again) during playback. Closing an asyncio Server
+  while a speaker reconnects fails inside asyncio; the stream server now accepts
+  connections with its own task and closes its listening socket before ending the
+  speakers' connections. The HTTP handling is unchanged.
+
+### Changed
+
+- The `SETTING_INFO`, `FUNC_INFO` and `PRODUCT_INFO` replies are logged at debug level
+  next to `PLAY_INFO`.
+
 ## 0.5.1
 
 Hardware testing confirmed native LG groups (the leader passes the stream on to its

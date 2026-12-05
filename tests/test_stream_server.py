@@ -412,3 +412,45 @@ async def test_prepare_releases_the_previous_object_of_the_speaker() -> None:
         assert (await request(manager.port, path_of(first.url), method="HEAD"))[0] == 404
     finally:
         await manager.async_stop()
+
+
+async def test_stopping_while_a_speaker_reconnects_raises_nothing() -> None:
+    """A provider reload stops the server while a speaker streams and reconnects."""
+    loop = asyncio.get_running_loop()
+    errors: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+    session = FakeSession({FLOW_URL: pattern(10_000), SINGLE_URL: pattern(10)}, endless=True)
+    manager = await start(session)
+    port = manager.port
+    prepared = await manager.async_prepare(FLOW_URL, allowed_host=HOST)
+    target = path_of(prepared.url)
+
+    reader, writer = await asyncio.open_connection(HOST, port)
+    writer.write(f"GET {target} HTTP/1.1\r\nRange: bytes=44-\r\n\r\n".encode())
+    await writer.drain()
+    await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+
+    async def reconnect_repeatedly() -> None:
+        for _ in range(200):
+            try:
+                _, w = await asyncio.open_connection(HOST, port)
+                w.write(f"HEAD {target} HTTP/1.1\r\n\r\n".encode())
+                w.close()
+            except OSError:
+                pass  # refused once the server has stopped
+            await asyncio.sleep(0)
+
+    hammer = asyncio.create_task(reconnect_repeatedly())
+    await asyncio.sleep(0.01)
+    await manager.async_stop()
+    await hammer
+    # the streaming speaker was disconnected (end of stream), not left hanging
+    await asyncio.wait_for(reader.read(), 5)
+    assert reader.at_eof()
+    writer.close()
+    await asyncio.sleep(0.05)
+    assert errors == [], errors
+    # the port is free again at once, as a provider reload needs
+    again = LGMusicFlowStreamManager(port=port, session=session)  # type: ignore[arg-type]
+    await again.async_start()
+    await again.async_stop()

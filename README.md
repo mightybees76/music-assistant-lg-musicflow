@@ -4,7 +4,7 @@ Community player provider that makes legacy **LG Music Flow** speakers (develope
 two H5 / NP8540 units) native Music Assistant players, controlled over the speakers' own
 encrypted protocol instead of through Home Assistant or DLNA.
 
-> **Status: alpha (v0.5.1).** Targets the Music Assistant DEV server
+> **Status: alpha (v0.5.2).** Targets the Music Assistant DEV server
 > (2.11.0.dev nightly, Python 3.14). Not tested against a stable Music Assistant release.
 
 ## Acknowledgements

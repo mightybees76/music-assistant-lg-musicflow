@@ -398,3 +398,65 @@ async def test_a_failed_volume_does_not_undo_the_group(network: SpeakerNetwork) 
     await a.set_members(player_ids_to_add=[b.protocol_id])
     assert a.group_members == [a.protocol_id, b.protocol_id]
     await provider.unload()
+
+
+def _info_with_volume(volumes: dict[str, int]) -> dict[str, Any]:
+    info = dict(FakeClient.speaker_info)
+    for host, volume in volumes.items():
+        entry = dict(info[host])
+        entry["info"] = {**entry.get("info", {}), "vol": volume}
+        info[host] = entry
+    return info
+
+
+async def test_volume_known_from_discovery(network: SpeakerNetwork) -> None:
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 33, SPEAKER_B: 21})
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    # known before any poll and before Music Assistant sets one
+    assert speakers[SPEAKER_A].volume_level == 33
+    assert speakers[SPEAKER_B].volume_level == 21
+    await provider.unload()
+
+
+async def test_settings_without_volume_keep_the_product_info_volume(
+    network: SpeakerNetwork,
+) -> None:
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 33})
+    provider, speakers = await _provider([SPEAKER_A])
+    a = speakers[SPEAKER_A]
+    a.client.state["settings"] = {}  # an H5 whose settings reply has no "vol"
+    await a.refresh()
+    assert a.volume_level == 33
+    # the minute-by-minute PRODUCT_INFO read follows a change made elsewhere
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 45})
+    a._polls_since_topology = TOPOLOGY_REFRESH_POLLS - 1
+    await a.refresh()
+    assert a.volume_level == 45
+    await provider.unload()
+
+
+async def test_settings_volume_wins_once_reported(network: SpeakerNetwork) -> None:
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 33})
+    provider, speakers = await _provider([SPEAKER_A])
+    a = speakers[SPEAKER_A]
+    a.client.state["settings"] = {"vol": 50}
+    await a.refresh()
+    assert a.volume_level == 50
+    a._polls_since_topology = TOPOLOGY_REFRESH_POLLS - 1
+    await a.refresh()  # PRODUCT_INFO still says 33: the settings' value stands
+    assert a.volume_level == 50
+    await provider.unload()
+
+
+async def test_equalise_right_after_a_restart(network: SpeakerNetwork) -> None:
+    """The hardware case: no volume set from Music Assistant since the provider loaded."""
+    FakeClient.speaker_info = _info_with_volume({SPEAKER_A: 40, SPEAKER_B: 25})
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.equalise_group_volume = True
+    a, b = speakers[SPEAKER_A], speakers[SPEAKER_B]
+    for protocol in (a, b):
+        protocol.client.state["settings"] = {}
+        await protocol.refresh()
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert (a.volume_level, b.volume_level) == (25, 25)
+    await provider.unload()

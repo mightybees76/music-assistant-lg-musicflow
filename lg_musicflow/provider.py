@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from music_assistant_models.errors import PlayerCommandFailed
 
@@ -26,7 +26,7 @@ from .constants import (
     IDENTITY_RETRY_MAX,
 )
 from .exceptions import LGMusicFlowError
-from .grouping import GroupSlave, Topology, build_grinfo, parse_topology
+from .grouping import GroupSlave, build_grinfo
 from .identity import SpeakerIdentity, parse_identity
 from .player import LGMusicFlowProtocol
 from .stream import LGMusicFlowStreamManager
@@ -128,7 +128,7 @@ class LGMusicFlowProvider(PlayerProvider):
         if result is None:
             self._defer(host)
             return
-        identity, topology = result
+        identity, product_info = result
         for other_host, other in self._protocols_by_host.items():
             if other.protocol_id == identity.protocol_id:
                 self.logger.warning(
@@ -140,7 +140,9 @@ class LGMusicFlowProvider(PlayerProvider):
                 )
                 self._pending.pop(host, None)
                 return
-        protocol = LGMusicFlowProtocol(self, identity, LGMusicFlowClient(host), topology)
+        protocol = LGMusicFlowProtocol(self, identity, LGMusicFlowClient(host))
+        # the group and (until the settings report it) the volume, known before MA polls
+        protocol.apply_product_info(product_info)
         self._protocols_by_host[host] = protocol
         self._pending.pop(host, None)
         self.logger.info(
@@ -191,8 +193,10 @@ class LGMusicFlowProvider(PlayerProvider):
             protocol.identity.mac,
         )
 
-    async def _async_read_identity(self, host: str) -> tuple[SpeakerIdentity, Topology] | None:
-        """Read the stable identity and the group of one speaker (one PRODUCT_INFO request)."""
+    async def _async_read_identity(
+        self, host: str
+    ) -> tuple[SpeakerIdentity, dict[str, Any]] | None:
+        """Read the stable identity of one speaker, with its PRODUCT_INFO response."""
         client = LGMusicFlowClient(host)
         try:
             product_info = await client.async_get_product_info()
@@ -210,7 +214,7 @@ class LGMusicFlowProvider(PlayerProvider):
                 sorted(product_info),
             )
             return None
-        return identity, parse_topology(product_info)
+        return identity, product_info
 
     def _defer(self, host: str) -> None:
         """Schedule another identity attempt for a speaker, backing off."""

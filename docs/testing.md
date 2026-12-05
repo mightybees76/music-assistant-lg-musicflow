@@ -63,6 +63,10 @@ provider's own log level to debug in its settings to see the HTTP and `PLAY_INFO
    Assistant's title and progress must follow, and the log must show no new
    `Playing ... object` (no second `LOCAL_PLAY_URL`) at the boundaries. Do not record
    multi-track success until this passes.
+8a. **Volume source.** In a debug log, check which reply carries the volume: the
+   `SETTING_INFO` lines or `info.vol` in the `PRODUCT_INFO` lines. Straight after a
+   restart, Music Assistant's sliders must show the speakers' volumes without one being
+   set first.
 8. **Units check.** In the debug `PLAY_INFO` lines, confirm `position` counts seconds and
    that `vol` matches the speaker's volume scale (0-100 expected).
 8b. **Native group.** In Music Assistant, group Speaker B with Speaker A as leader. Expect `Native LG group of Speaker A: Speaker B`,

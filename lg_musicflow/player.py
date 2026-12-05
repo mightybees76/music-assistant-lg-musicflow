@@ -144,6 +144,8 @@ class LGMusicFlowProtocol(PlayerProtocol):
         # the native LG group this speaker reports (PRODUCT_INFO groupid/spktype)
         self.topology = topology or Topology()
         self._polls_since_topology = 0
+        # whether SETTING_INFO_REQ carries the volume; until it does, PRODUCT_INFO's is used
+        self._settings_report_volume = False
         self._attr_name = identity.name
         self._attr_supported_features = set(FEATURES)
         self._attr_device_info = build_device_info(identity)
@@ -237,6 +239,23 @@ class LGMusicFlowProtocol(PlayerProtocol):
             self, player_ids_to_add or [], player_ids_to_remove or []
         )
 
+    def apply_product_info(self, product_info: dict[str, Any]) -> bool:
+        """
+        Take the group and, when the settings do not report it, the volume from PRODUCT_INFO.
+
+        The working Home Assistant integration read the volume from SETTING_INFO_REQ with
+        PRODUCT_INFO info.vol as its fallback; on the H5 the settings reply was seen to leave
+        Music Assistant without a volume until it set one. Returns whether the group changed.
+        """
+        self.logger.debug("LG Music Flow %s PRODUCT_INFO: %s", self.host, product_info)
+        info = product_info.get("info")
+        details = info if isinstance(info, dict) else {}
+        if not self._settings_report_volume and (
+            volume := native_to_volume(details.get("vol"))
+        ) is not None:
+            self._attr_volume_level = volume
+        return self.set_topology(parse_topology(product_info))
+
     def set_topology(self, topology: Topology) -> bool:
         """Store a topology read from the speaker; return whether it changed."""
         if topology == self.topology:
@@ -254,7 +273,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
                 self.logger.debug("Could not read the group of %s: %s", self.label, err)
                 return False
             self._polls_since_topology = 0
-            return self.set_topology(parse_topology(info))
+            return self.apply_product_info(info)
 
     async def async_group_command(
         self, command: Callable[..., Awaitable[None]], *args: Any
@@ -351,7 +370,7 @@ class LGMusicFlowProtocol(PlayerProtocol):
                 except LGMusicFlowError as err:
                     self.logger.debug("Could not read the group of %s: %s", self.label, err)
                 else:
-                    topology_changed = self.set_topology(parse_topology(info))
+                    topology_changed = self.apply_product_info(info)
             self.apply_state(state)
             if topology_changed:
                 self._lg_provider.publish_group_state()
@@ -384,8 +403,11 @@ class LGMusicFlowProtocol(PlayerProtocol):
         func = state.get("func") if isinstance(state.get("func"), dict) else {}
         settings = state.get("settings") if isinstance(state.get("settings"), dict) else {}
         self.logger.debug("LG Music Flow %s PLAY_INFO: %s", self.host, play)
+        self.logger.debug("LG Music Flow %s SETTING_INFO: %s", self.host, settings)
+        self.logger.debug("LG Music Flow %s FUNC_INFO: %s", self.host, func)
 
         if (volume := native_to_volume(settings.get("vol"))) is not None:
+            self._settings_report_volume = True
             self._attr_volume_level = volume
         if isinstance(mute := func.get("mute"), bool):
             self._attr_volume_muted = mute
