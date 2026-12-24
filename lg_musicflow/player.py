@@ -435,8 +435,10 @@ class LGMusicFlowProtocol(PlayerProtocol):
         manager = self._lg_provider.stream_manager
         if manager is None:
             raise PlayerCommandFailed("LG Music Flow stream server is not running")
-        # before taking this speaker's lock: equalising sets the volume of every speaker of
-        # the group, this one included
+        # before taking this speaker's lock (both act on several speakers, this one included):
+        # make sure this speaker is the LG master of the group Music Assistant expects, then
+        # equalise that group's volumes if the option is on
+        await self._lg_provider.async_prepare_group_for_play(self)
         await self._lg_provider.async_equalise_before_play(self)
         async with self._transaction_lock:
             self._resume_polling()

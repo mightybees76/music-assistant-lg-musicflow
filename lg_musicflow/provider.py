@@ -272,80 +272,92 @@ class LGMusicFlowProvider(PlayerProvider):
         Only the commands seen from the LG app are used: GROUP_DESTROY for each speaker
         that leaves (or the whole group when it ends), then GROUP_SET with the complete
         definition to the slaves and the leader, in that order. The result is read back
-        from the speakers and must match.
+        from the speakers and must match. The speakers' groups are read fresh first: the
+        cached view can be up to a minute old, and a change made outside Music Assistant
+        (the LG app, a restart) must not be mistaken for the group that is wanted.
         """
         async with self._group_lock:
-            by_id = {protocol.protocol_id: protocol for protocol in self.speakers}
-            for player_id in (*add, *remove):
-                if player_id not in by_id:
-                    self.logger.warning("%s is not an LG Music Flow speaker; ignored", player_id)
-            current = [by_id[pid] for pid in leader.group_members[1:] if pid in by_id]
-            if leader.protocol_id in remove:
-                new: list[LGMusicFlowProtocol] = []
-            else:
-                wanted = [*current, *(by_id[pid] for pid in add if pid in by_id)]
-                new = [
-                    protocol
-                    for protocol in dict.fromkeys(wanted)
-                    if protocol is not leader and protocol.protocol_id not in remove
-                ]
-            if not new and not current and not leader.topology.grouped:
-                return  # nothing to dissolve
-            if new and new == current and leader.topology.master:
-                return  # already exactly this group
-            if new and leader.identity.bt_mac is None:
-                raise PlayerCommandFailed(
-                    f"{leader.label} did not report a Bluetooth MAC address, which a native "
-                    "LG group definition needs"
-                )
-            leaving = [protocol for protocol in current if protocol not in new]
-            if not new:
-                leaving = [leader, *current] if (current or leader.topology.grouped) else []
-            else:
-                # speakers that are in another group leave it first
-                leaving += [
-                    protocol
-                    for protocol in (*new, leader)
-                    if protocol not in current
-                    and protocol.topology.grouped
-                    and not (protocol is leader and leader.topology.master)
-                ]
-            involved = list(dict.fromkeys([leader, *current, *new, *leaving]))
-            self.logger.info(
-                "Native LG group of %s: %s",
-                leader.label,
-                ", ".join(protocol.label for protocol in new) or "dissolved",
+            await self._async_read_topologies(list(self.speakers))
+            await self._async_apply_group_locked(leader, add, remove)
+
+    async def _async_apply_group_locked(
+        self,
+        leader: LGMusicFlowProtocol,
+        add: list[str],
+        remove: list[str],
+    ) -> None:
+        """Change the group `leader` leads, from fresh topologies (group lock held)."""
+        by_id = {protocol.protocol_id: protocol for protocol in self.speakers}
+        for player_id in (*add, *remove):
+            if player_id not in by_id:
+                self.logger.warning("%s is not an LG Music Flow speaker; ignored", player_id)
+        current = [by_id[pid] for pid in leader.group_members[1:] if pid in by_id]
+        if leader.protocol_id in remove:
+            new: list[LGMusicFlowProtocol] = []
+        else:
+            wanted = [*current, *(by_id[pid] for pid in add if pid in by_id)]
+            new = [
+                protocol
+                for protocol in dict.fromkeys(wanted)
+                if protocol is not leader and protocol.protocol_id not in remove
+            ]
+        if not new and not current and not leader.topology.grouped:
+            return  # nothing to dissolve
+        if new and new == current and leader.topology.master:
+            return  # already exactly this group
+        if new and leader.identity.bt_mac is None:
+            raise PlayerCommandFailed(
+                f"{leader.label} did not report a Bluetooth MAC address, which a native "
+                "LG group definition needs"
             )
-            try:
-                for protocol in leaving:
-                    await protocol.async_group_command(protocol.client.async_group_destroy)
-                if new:
-                    grinfo = build_grinfo(
-                        leader.host,
-                        leader.identity.name,
-                        leader.identity.bt_mac or "",
-                        [GroupSlave(protocol.host, protocol.identity.model) for protocol in new],
-                    )
-                    for protocol in new:
-                        # a slave plays the leader's audio: its own stream object goes
-                        await protocol.async_release_stream()
-                        await protocol.async_group_command(protocol.client.async_group_set, grinfo)
-                    await leader.async_group_command(leader.client.async_group_set, grinfo)
-            except LGMusicFlowError as err:
-                await self._async_read_topologies(involved)
-                raise PlayerCommandFailed(f"Grouping {leader.label} failed: {err}") from err
-            await asyncio.sleep(GROUP_SETTLE_DELAY)
-            await self._async_read_topologies(involved)
-            reported = set(leader.group_members[1:])
-            if reported != {protocol.protocol_id for protocol in new}:
-                raise PlayerCommandFailed(
-                    f"The speakers did not report the requested group for {leader.label} "
-                    f"(leader {leader.topology}, members {sorted(reported)})"
+        leaving = [protocol for protocol in current if protocol not in new]
+        if not new:
+            leaving = [leader, *current] if (current or leader.topology.grouped) else []
+        else:
+            # speakers that are in another group leave it first
+            leaving += [
+                protocol
+                for protocol in (*new, leader)
+                if protocol not in current
+                and protocol.topology.grouped
+                and not (protocol is leader and leader.topology.master)
+            ]
+        involved = list(dict.fromkeys([leader, *current, *new, *leaving]))
+        self.logger.info(
+            "Native LG group of %s: %s",
+            leader.label,
+            ", ".join(protocol.label for protocol in new) or "dissolved",
+        )
+        try:
+            for protocol in leaving:
+                await protocol.async_group_command(protocol.client.async_group_destroy)
+            if new:
+                grinfo = build_grinfo(
+                    leader.host,
+                    leader.identity.name,
+                    leader.identity.bt_mac or "",
+                    [GroupSlave(protocol.host, protocol.identity.model) for protocol in new],
                 )
-            joined = [protocol for protocol in new if protocol not in current]
-            if self.equalise_group_volume and joined:
-                if await self._async_equalise_volume([leader, *new]):
-                    self._equalised.add(self._group_key(leader))
+                for protocol in new:
+                    # a slave plays the leader's audio: its own stream object goes
+                    await protocol.async_release_stream()
+                    await protocol.async_group_command(protocol.client.async_group_set, grinfo)
+                await leader.async_group_command(leader.client.async_group_set, grinfo)
+        except LGMusicFlowError as err:
+            await self._async_read_topologies(involved)
+            raise PlayerCommandFailed(f"Grouping {leader.label} failed: {err}") from err
+        await asyncio.sleep(GROUP_SETTLE_DELAY)
+        await self._async_read_topologies(involved)
+        reported = set(leader.group_members[1:])
+        if reported != {protocol.protocol_id for protocol in new}:
+            raise PlayerCommandFailed(
+                f"The speakers did not report the requested group for {leader.label} "
+                f"(leader {leader.topology}, members {sorted(reported)})"
+            )
+        joined = [protocol for protocol in new if protocol not in current]
+        if self.equalise_group_volume and joined:
+            if await self._async_equalise_volume([leader, *new]):
+                self._equalised.add(self._group_key(leader))
 
     @staticmethod
     def _group_key(leader: LGMusicFlowProtocol) -> tuple[str, frozenset[str]]:
@@ -402,6 +414,96 @@ class LGMusicFlowProvider(PlayerProvider):
                 # the group itself is formed: a volume that could not be set is not fatal
                 self.logger.warning("Could not set the volume of %s: %s", protocol.label, err)
         return True
+
+    async def async_prepare_group_for_play(self, leader: LGMusicFlowProtocol) -> None:
+        """
+        Make sure the speaker Music Assistant plays to is the LG master of the group it expects.
+
+        Music Assistant picks a sync group's leader from its member order and decides from
+        this provider's cached view whether the members are already grouped. When that view
+        is stale (a change outside Music Assistant within the last minute), the stream can go
+        to a speaker that is an LG member of another master: LEDs green, playback
+        progressing, silence (seen on hardware). So the groups are read fresh before every
+        playback; when the target is an LG member, or its LG group differs from the one Music
+        Assistant expects, the group is re-formed with the target as master before playing.
+        """
+        expected = leader.group_members[1:]  # Music Assistant's view, before the fresh read
+        async with self._group_lock:
+            await self._async_read_topologies([leader])
+            if not expected and not leader.topology.grouped:
+                self.logger.debug("%s is not in an LG group", leader.label)
+                return  # a solo speaker: no need to wake the others
+            others = [protocol for protocol in self.speakers if protocol is not leader]
+            await self._async_read_topologies(others)
+            by_id = {protocol.protocol_id: protocol for protocol in self.speakers}
+            actual = leader.group_members[1:]
+            self.logger.info(
+                "LG group before playback on %s: %s",
+                leader.label,
+                self._describe_group(leader, by_id),
+            )
+            if not leader.topology.slave and set(actual) == set(expected):
+                return
+            wanted = ", ".join(by_id[pid].label for pid in expected if pid in by_id)
+            self.logger.warning(
+                "%s is %s, but Music Assistant plays to it as the leader of %s: re-forming "
+                "the LG group with %s as master",
+                leader.label,
+                "an LG group member" if leader.topology.slave else "leading another LG group",
+                wanted or "no other speaker",
+                leader.label,
+            )
+            if expected:
+                await self._async_apply_group_locked(
+                    leader,
+                    add=[pid for pid in expected if pid not in actual],
+                    remove=[pid for pid in actual if pid not in expected],
+                )
+                return
+            # Music Assistant plays to it alone: it leaves its group, and a master left
+            # without members ends the group too
+            master = next(
+                (
+                    protocol
+                    for protocol in others
+                    if protocol.topology.master
+                    and protocol.topology.group_id == leader.topology.group_id
+                ),
+                None,
+            )
+            leaving = [leader]
+            if master is not None and master.group_members[1:] == [leader.protocol_id]:
+                leaving.append(master)
+            try:
+                for protocol in leaving:
+                    await protocol.async_group_command(protocol.client.async_group_destroy)
+            except LGMusicFlowError as err:
+                raise PlayerCommandFailed(
+                    f"Could not take {leader.label} out of its LG group: {err}"
+                ) from err
+            finally:
+                await asyncio.sleep(GROUP_SETTLE_DELAY)
+                await self._async_read_topologies(leaving)
+
+    @staticmethod
+    def _describe_group(
+        protocol: LGMusicFlowProtocol, by_id: dict[str, LGMusicFlowProtocol]
+    ) -> str:
+        topology = protocol.topology
+        if topology.master:
+            members = [by_id[pid].label for pid in protocol.group_members[1:] if pid in by_id]
+            return f"LG master of {', '.join(members) or 'no reachable member'}"
+        if topology.slave:
+            master = next(
+                (
+                    other.label
+                    for other in by_id.values()
+                    if other.topology.master and other.topology.group_id == topology.group_id
+                ),
+                f"group {topology.group_id}",
+            )
+            return f"LG member of the group led by {master}"
+        return "not in an LG group"
 
     async def _async_read_topologies(self, protocols: list[LGMusicFlowProtocol]) -> None:
         for protocol in protocols:
