@@ -36,14 +36,23 @@ class FakeClient(RecordingClient):
     def __init__(self, host: str, *args: Any, **kwargs: Any) -> None:
         super().__init__(host)
         self.network = self.shared_network
+        self.volume_set_to: int | None = None
 
     async def async_get_product_info(self) -> dict[str, Any]:
+        self.events.append(("start", "product_info"))
         if self.host in self.offline:
             raise LGMusicFlowError(f"Connection to {self.host}:9741 failed")
         info = self.speaker_info[self.host]
+        if self.volume_set_to is not None:
+            # like the H5: PRODUCT_INFO reports the current volume
+            info = {**info, "info": {**info.get("info", {}), "vol": self.volume_set_to}}
         if self.network is not None:
             return self.network.product_info(self.host, info)
         return info
+
+    async def async_set_volume(self, volume: int) -> None:
+        self.volume_set_to = volume
+        await super().async_set_volume(volume)
 
 
 @pytest.fixture

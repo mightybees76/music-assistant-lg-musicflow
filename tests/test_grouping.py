@@ -582,3 +582,127 @@ async def test_unknown_volumes_are_tried_again_at_the_next_play(network: Speaker
     assert (a.volume_level, b.volume_level) == (25, 25)
     provider.stream_manager = None
     await provider.unload()
+
+
+# --- the group is read fresh before playback and before grouping (0.6.1) -------------
+
+
+def _lg_app_groups(network: SpeakerNetwork, master: str, slave: str) -> None:
+    """Group the speakers behind the provider's back (the LG app, a restart)."""
+    grinfo = build_grinfo(master, "M", "AA:BB", [GroupSlave(slave, "NP8540")])
+    network.group_set(slave, grinfo)
+    network.group_set(master, grinfo)
+
+
+async def _playing_provider(network: SpeakerNetwork) -> tuple[Any, Any, Any]:
+    from fakes import FakeStreamManager
+
+    provider, speakers = await _provider([SPEAKER_A, SPEAKER_B])
+    provider.stream_manager = FakeStreamManager()
+    provider.mass.streams.url = "http://192.168.1.10:8097/source/s/spotify/p.mp3"
+    return provider, speakers[SPEAKER_A], speakers[SPEAKER_B]
+
+
+def _played(protocol: Any) -> bool:
+    return ("start", "play") in protocol.client.events
+
+
+async def test_stream_never_goes_to_an_lg_member(network: SpeakerNetwork) -> None:
+    """
+    The hardware case: Music Assistant's group lists Karaoke first, so Karaoke leads in
+    Music Assistant, but the speakers have Fridge as LG master and Karaoke as member.
+    """
+    provider, fridge, karaoke = await _playing_provider(network)
+    await karaoke.set_members(player_ids_to_add=[fridge.protocol_id])  # cache: Karaoke leads
+    _lg_app_groups(network, master=SPEAKER_A, slave=SPEAKER_B)  # reality: Fridge leads
+    assert karaoke.group_members == [karaoke.protocol_id, fridge.protocol_id]  # stale view
+    network.commands.clear()
+    await karaoke.play_media(_media())
+    # re-formed with the speaker Music Assistant plays to as master, then played
+    assert network.commands[-2:] == [("GROUP_SET", SPEAKER_A), ("GROUP_SET", SPEAKER_B)]
+    assert "<master><ipAddr>192.168.1.21</ipAddr>" in network.grinfo[-1]
+    assert karaoke.topology.master and fridge.topology.slave
+    assert _played(karaoke) and not _played(fridge)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_a_member_played_alone_leaves_its_group(network: SpeakerNetwork) -> None:
+    provider, a, b = await _playing_provider(network)
+    _lg_app_groups(network, master=SPEAKER_A, slave=SPEAKER_B)  # not yet seen
+    assert b.group_members == [] and not b.topology.grouped
+    await b.play_media(_media())
+    # the master would be left alone, so the group ends
+    assert sorted(network.commands[-2:]) == [
+        ("GROUP_DESTROY", SPEAKER_A),
+        ("GROUP_DESTROY", SPEAKER_B),
+    ]
+    assert not a.topology.grouped and not b.topology.grouped
+    assert _played(b)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_a_correct_group_is_left_alone(network: SpeakerNetwork) -> None:
+    provider, a, b = await _playing_provider(network)
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    network.commands.clear()
+    await a.play_media(_media())
+    assert network.commands == []  # read, not re-formed
+    assert _played(a)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_a_solo_play_reads_only_its_own_speaker(network: SpeakerNetwork) -> None:
+    provider, a, b = await _playing_provider(network)
+    b.client.events.clear()
+    await a.play_media(_media())
+    assert ("start", "product_info") not in b.client.events  # a soundbar stays asleep
+    assert _played(a)
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_grouping_reads_the_speakers_first(network: SpeakerNetwork) -> None:
+    """A stale "already this group" must not skip the commands."""
+    provider, a, b = await _playing_provider(network)
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    network.group_destroy(SPEAKER_A)  # dissolved in the LG app
+    network.group_destroy(SPEAKER_B)
+    network.commands.clear()
+    await a.set_members(player_ids_to_add=[b.protocol_id])
+    assert network.commands == [("GROUP_SET", SPEAKER_B), ("GROUP_SET", SPEAKER_A)]
+    assert a.group_members == [a.protocol_id, b.protocol_id]
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_the_group_is_logged_at_playback(
+    network: SpeakerNetwork, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO)
+    provider, fridge, karaoke = await _playing_provider(network)
+    await karaoke.set_members(player_ids_to_add=[fridge.protocol_id])
+    _lg_app_groups(network, master=SPEAKER_A, slave=SPEAKER_B)
+    await karaoke.play_media(_media())
+    assert f"LG group before playback on {karaoke.label}: LG member of the group led by" in (
+        caplog.text
+    )
+    assert "re-forming the LG group" in caplog.text
+    provider.stream_manager = None
+    await provider.unload()
+
+
+async def test_a_failed_correction_does_not_play(network: SpeakerNetwork) -> None:
+    provider, fridge, karaoke = await _playing_provider(network)
+    await karaoke.set_members(player_ids_to_add=[fridge.protocol_id])
+    _lg_app_groups(network, master=SPEAKER_A, slave=SPEAKER_B)
+    network.group_set = lambda host, grinfo: None  # type: ignore[method-assign]
+    with pytest.raises(PlayerCommandFailed):
+        await karaoke.play_media(_media())
+    assert not _played(karaoke)
+    provider.stream_manager = None
+    await provider.unload()
