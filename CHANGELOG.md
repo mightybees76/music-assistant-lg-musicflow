@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.1
+
+### Fixed
+
+- **Silent group playback when Music Assistant's leader was an LG member.** Music
+  Assistant picks a sync group's leader from its member order (here the speaker listed
+  first) and trusted this provider's cached view of the LG groups, read about once a
+  minute. With the speakers grouped the other way round (master and member swapped), the
+  stream went to the LG member: LEDs green, playback progressing in Spotify, no sound.
+  - Before every playback the provider now reads the speakers' groups fresh. When the
+    target is an LG member, or leads a different LG group from the one Music Assistant
+    expects, the group is re-formed with the target as master first. A member played
+    alone leaves its group (and a master left without members ends it).
+  - Grouping changes read the speakers fresh too, so a stale "already this group" no
+    longer skips the commands.
+  - The group found at playback is logged at info level ("LG group before playback on
+    ..."), and a correction as a warning.
+  - A solo play on an ungrouped speaker reads only that speaker, so soundbars using the
+    idle option are not woken.
+
 ## 0.6.0
 
 Prepared for the Music Assistant community catalog.
